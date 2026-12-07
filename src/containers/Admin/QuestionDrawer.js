@@ -7,6 +7,7 @@ import {
   Form,
   Input,
   Button,
+  Switch,
   Drawer,
   DrawerContent,
   DrawerHeader,
@@ -20,6 +21,7 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
   const [prompt, setPrompt] = useState("");
   const [choicesText, setChoicesText] = useState("");
   const [correctChoice, setCorrectChoice] = useState("");
+  const [teamChoices, setTeamChoices] = useState(false);
 
   const questionDoc = questionObject
     ? doc(db, "games", year, "propQuestions", questionObject.id)
@@ -34,6 +36,7 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
           : questionObject.choices ?? ""
       );
       setCorrectChoice(questionObject.correctChoice ?? "");
+      setTeamChoices(questionObject.teamChoices === true);
     }
   }, [questionObject, isOpen]);
 
@@ -45,6 +48,7 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
         prompt: prompt.trim(),
         choices: choicesText.split(",").map((c) => c.trim()).filter(Boolean),
         correctChoice: correctChoice.trim() || null,
+        teamChoices,
       });
       isClosed();
     } catch (err) {
@@ -108,8 +112,15 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
                   value={choicesText}
                   onValueChange={setChoicesText}
                   variant="bordered"
-                  description="Separate choices with commas."
+                  description={
+                    teamChoices
+                      ? "The first two choices are the boxes teams and update when you save those teams."
+                      : "Separate choices with commas."
+                  }
                 />
+                <Switch isSelected={teamChoices} onValueChange={setTeamChoices}>
+                  Choices follow the two teams
+                </Switch>
                 <Input
                   label="Correct choice"
                   labelPlacement="outside"

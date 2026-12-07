@@ -13,6 +13,7 @@ import {
   doc,
   orderBy,
   deleteField,
+  writeBatch,
 } from "firebase/firestore";
 import {
   Form,
@@ -30,10 +31,10 @@ import {
   TableCell,
 } from "@heroui/react";
 import QuestionDrawer from "./QuestionDrawer.js";
-import BoxesAdmin from "./BoxesAdmin.js";
+import PaymentsDrawer from "./PaymentsDrawer.js";
 import { IoPencil, IoReorderThree } from "react-icons/io5";
 import { IoCheckmark, IoClose } from "react-icons/io5";
-import { NFL_TEAMS, TeamSwatch, canonicalTeamName, findTeam } from "../../data/nflTeams";
+import { NFL_TEAMS, TeamSwatch, canonicalTeamName, findTeam, teamAbbreviation, teamChoiceUpdate } from "../../data/nflTeams";
 import { BOX_QUARTERS } from "../../data/boxQuarters";
 
 function useMatchMedia(query) {
@@ -68,6 +69,8 @@ function Admin({ year }) {
 
   // For questions
   const [questionList, setQuestionList] = useState([]);
+  const [followTeams, setFollowTeams] = useState(false);
+  const [questionNotice, setQuestionNotice] = useState("");
   const questionsCollectionRef = collection(db, "games", currentYear, "propQuestions");
 
   const getQuestionList = async () => {
@@ -85,24 +88,40 @@ function Admin({ year }) {
     }
   };
 
-  const onSubmitQuestion = async (prompt, choices) => {
+  const onSubmitQuestion = async (prompt, choices, useTeams, leftAbbr, topAbbr) => {
+    let choiceList;
+    if (useTeams) {
+      if (!leftAbbr || !topAbbr || leftAbbr === topAbbr) {
+        setQuestionNotice("Pick two different teams before adding a question that follows them.");
+        return false;
+      }
+      choiceList = [leftAbbr, topAbbr];
+    } else {
+      choiceList = choices.split(",");
+    }
+    const question = {
+      prompt: prompt,
+      choices: choiceList,
+      correctChoice: null,
+      order: questionList.length + 1,
+    };
+    if (useTeams) question.teamChoices = true;
     try {
-      await addDoc(questionsCollectionRef, {
-        prompt: prompt,
-        choices: choices.split(","),
-        correctChoice: null,
-        order: questionList.length + 1,
-      });
-
+      await addDoc(questionsCollectionRef, question);
+      setQuestionNotice("");
+      setFollowTeams(false);
       getQuestionList();
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     }
   };
 
   // For drawer
   const [selectedQuestion, setSelectedQuestion] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isPaymentsOpen, setIsPaymentsOpen] = useState(false);
 
   const openDrawer = (question) => {
     setSelectedQuestion(question);
@@ -160,6 +179,7 @@ function Admin({ year }) {
   const [numbersDrawn, setNumbersDrawn] = useState(false);
   const [rowTeam, setRowTeam] = useState("");
   const [colTeam, setColTeam] = useState("");
+  const [teamNotice, setTeamNotice] = useState("");
   const [quarterScores, setQuarterScores] = useState({
     q1: ["", ""],
     half: ["", ""],
@@ -255,6 +275,37 @@ function Admin({ year }) {
     });
     setRowTeam(left);
     setColTeam(top);
+
+    const leftAbbr = teamAbbreviation(left);
+    const topAbbr = teamAbbreviation(top);
+    if (!leftAbbr || !topAbbr || leftAbbr === topAbbr) {
+      setTeamNotice("Teams saved. Pick two different teams to fill the prop choices.");
+      return;
+    }
+
+    const questionsRef = collection(db, "games", currentYear, "propQuestions");
+    const snapshot = await getDocs(questionsRef);
+    const batch = writeBatch(db);
+    let matched = 0;
+    let updated = 0;
+    snapshot.docs.forEach((questionDoc) => {
+      const next = teamChoiceUpdate({ id: questionDoc.id, ...questionDoc.data() }, left, top);
+      if (!next) return;
+      matched += 1;
+      if (!next.changed) return;
+      const { changed, ...fields } = next;
+      batch.update(questionDoc.ref, fields);
+      updated += 1;
+    });
+    if (updated > 0) await batch.commit();
+    setTeamNotice(
+      updated > 0
+        ? `Teams saved. ${updated} ${updated === 1 ? "question now uses" : "questions now use"} ${leftAbbr} and ${topAbbr}.`
+        : matched > 0
+          ? `Teams saved. Those questions already use ${leftAbbr} and ${topAbbr}.`
+          : "Teams saved. No prop questions were using the two teams."
+    );
+    getQuestionList();
   };
 
   const saveQuarterScores = async () => {
@@ -390,8 +441,10 @@ function Admin({ year }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, loading, currentYear]);
 
-  // const choicesArray = (q) =>
-  //   Array.isArray(q.choices) ? q.choices : (q.choices ? [q.choices] : []);
+  const leftAbbr = teamAbbreviation(rowTeam);
+  const topAbbr = teamAbbreviation(colTeam);
+  const teamChoicePreview =
+    leftAbbr && topAbbr && leftAbbr !== topAbbr ? `${leftAbbr}, ${topAbbr}` : "";
 
   return (
     <div className="flex flex-col items-center px-4 sm:px-6 w-full min-w-0 pb-8">
@@ -419,6 +472,9 @@ function Admin({ year }) {
                   End Game
                 </Button>
               )}
+              <Button variant="flat" onPress={() => setIsPaymentsOpen(true)}>
+                Payments
+              </Button>
             </div>
 
             <div className="mt-6 pt-6 border-t border-default-200">
@@ -470,8 +526,9 @@ function Admin({ year }) {
                     </Button>
                   </div>
                   <p className="text-xs text-default-500">
-                    Left is that team’s score. Top is the other team’s score.
+                    Left is that team’s score. Top is the other team’s score. Saving also fills prop questions whose choices are the two teams: left team first, top team second.
                   </p>
+                  {teamNotice && <p className="text-xs text-default-500">{teamNotice}</p>}
                   <div className="flex flex-wrap gap-2">
                     {boxesStatus !== "open" ? (
                       <Button
@@ -689,7 +746,11 @@ function Admin({ year }) {
             </div>
           </section>
 
-          {boxesEnabled && <BoxesAdmin year={currentYear} />}
+          <PaymentsDrawer
+            isOpen={isPaymentsOpen}
+            onClose={() => setIsPaymentsOpen(false)}
+            year={currentYear}
+          />
 
           <section>
             <h2 className="text-lg font-semibold mb-4 text-foreground">
@@ -699,11 +760,17 @@ function Admin({ year }) {
           <Form
             id="questionForm"
             className="grid gap-4 questionDrawerForm"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              let data = Object.fromEntries(new FormData(e.currentTarget));
-              onSubmitQuestion(data.prompt, data.choices);
-              document.getElementById("questionForm").reset();
+              const data = Object.fromEntries(new FormData(e.currentTarget));
+              const saved = await onSubmitQuestion(
+                data.prompt,
+                data.choices || "",
+                followTeams,
+                leftAbbr,
+                topAbbr
+              );
+              if (saved) document.getElementById("questionForm").reset();
             }}
           >
             <div className="flex flex-col sm:flex-row w-full gap-4 items-stretch sm:items-end">
@@ -719,6 +786,8 @@ function Admin({ year }) {
                 labelPlacement="inside"
                 name="choices"
                 type="text"
+                isDisabled={followTeams}
+                placeholder={followTeams ? teamChoicePreview || "Two teams" : undefined}
                 className="flex-1 min-w-0"
               />
               <Button
@@ -730,6 +799,15 @@ function Admin({ year }) {
                 Submit Question
               </Button>
             </div>
+            <Switch isSelected={followTeams} onValueChange={(selected) => {
+              setFollowTeams(selected);
+              setQuestionNotice("");
+            }}>
+              Choices follow the two teams
+            </Switch>
+            {questionNotice && (
+              <p className="text-sm text-danger">{questionNotice}</p>
+            )}
           </Form>
             </div>
           </section>

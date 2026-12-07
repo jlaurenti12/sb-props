@@ -288,12 +288,9 @@ function BoxesPanel({ year }) {
     const row = rowNumbers.indexOf(score.rowDigit);
     const col = colNumbers.indexOf(score.colDigit);
     const square = squares[squareId(row, col)];
-    const winner = !square
-      ? "Open square"
-      : square.uid === user?.uid
-        ? "You"
-        : shortName(square.name);
-    return { ...quarter, score, row, col, winner };
+    const mine = Boolean(square && square.uid === user?.uid);
+    const winner = !square ? "Open square" : mine ? "You" : shortName(square.name);
+    return { ...quarter, score, row, col, winner, mine };
   });
   const winningBadges = new Map();
   quarterResults.forEach((quarter) => {
@@ -380,9 +377,9 @@ function BoxesPanel({ year }) {
               {drafts.length} {drafts.length === 1 ? "square" : "squares"}
               {` · ${money(draftTotal)}`}
             </p>
-            {venmoHandle && balanceAfterSubmit > 0 && (
+            {balanceAfterSubmit > 0 && (
               <p className="text-sm text-default-500">
-                After you submit, Venmo @{venmoHandle} {money(balanceAfterSubmit)}.
+                After you submit, Venmo @{venmoName} {money(balanceAfterSubmit)}.
               </p>
             )}
             {!claimsOpen && (
@@ -572,12 +569,19 @@ function BoxesPanel({ year }) {
                     </div>
                     <div className="min-w-0 flex-1 py-3">
                       <div className="flex items-center gap-1">
-                        <p
-                          className={`min-w-0 flex-1 truncate text-sm font-semibold ${quarter.score ? "text-foreground" : "text-default-400"}`}
-                          title={quarter.score ? quarter.winner : undefined}
-                        >
-                          {quarter.score ? quarter.winner : "Upcoming"}
-                        </p>
+                        <div className="flex min-w-0 flex-1 items-center gap-1">
+                          <p
+                            className={`min-w-0 truncate text-sm font-semibold ${quarter.score ? "text-foreground" : "text-default-400"}`}
+                            title={quarter.score ? quarter.winner : undefined}
+                          >
+                            {quarter.score ? quarter.winner : "Upcoming"}
+                          </p>
+                          {quarter.mine && (
+                            <span className="shrink-0" aria-hidden="true">
+                              🎉
+                            </span>
+                          )}
+                        </div>
                         {quarter.score && (
                           <>
                             <span

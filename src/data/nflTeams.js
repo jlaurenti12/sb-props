@@ -2,38 +2,38 @@ import React from "react";
 
 // Swatch colors are the bright brand color, so they still read on the dark background.
 export const NFL_TEAMS = [
-  { name: "Cardinals", city: "Arizona", color: "#C8102E" },
-  { name: "Falcons", city: "Atlanta", color: "#A71930" },
-  { name: "Ravens", city: "Baltimore", color: "#7B68EE" },
-  { name: "Bills", city: "Buffalo", color: "#3B82F6" },
-  { name: "Panthers", city: "Carolina", color: "#00A3E0" },
-  { name: "Bears", city: "Chicago", color: "#E85D04" },
-  { name: "Bengals", city: "Cincinnati", color: "#FB4F14" },
-  { name: "Browns", city: "Cleveland", color: "#FF3C00" },
-  { name: "Cowboys", city: "Dallas", color: "#4C82FF" },
-  { name: "Broncos", city: "Denver", color: "#FB4F14" },
-  { name: "Lions", city: "Detroit", color: "#1E90FF" },
-  { name: "Packers", city: "Green Bay", color: "#FFB612" },
-  { name: "Texans", city: "Houston", color: "#E03A3E" },
-  { name: "Colts", city: "Indianapolis", color: "#3D6FE0" },
-  { name: "Jaguars", city: "Jacksonville", color: "#D7A22A" },
-  { name: "Chiefs", city: "Kansas City", color: "#E31837" },
-  { name: "Rams", city: "Los Angeles", color: "#FFD100" },
-  { name: "Chargers", city: "Los Angeles", color: "#3AA0E8" },
-  { name: "Raiders", city: "Las Vegas", color: "#C0C6C8" },
-  { name: "Dolphins", city: "Miami", color: "#00C2C7" },
-  { name: "Vikings", city: "Minnesota", color: "#7B4DFF" },
-  { name: "Patriots", city: "New England", color: "#C60C30" },
-  { name: "Saints", city: "New Orleans", color: "#D3BC8D" },
-  { name: "Giants", city: "New York", color: "#5B7CFF" },
-  { name: "Jets", city: "New York", color: "#2F9E6B" },
-  { name: "Eagles", city: "Philadelphia", color: "#21C58B" },
-  { name: "Steelers", city: "Pittsburgh", color: "#FFB612" },
-  { name: "49ers", city: "San Francisco", color: "#E23B3B" },
-  { name: "Seahawks", city: "Seattle", color: "#69BE28" },
-  { name: "Buccaneers", city: "Tampa Bay", color: "#D50A0A" },
-  { name: "Titans", city: "Tennessee", color: "#4C8DFF" },
-  { name: "Commanders", city: "Washington", color: "#E03A3E" },
+  { name: "Cardinals", city: "Arizona", abbr: "ARI", color: "#C8102E" },
+  { name: "Falcons", city: "Atlanta", abbr: "ATL", color: "#A71930" },
+  { name: "Ravens", city: "Baltimore", abbr: "BAL", color: "#7B68EE" },
+  { name: "Bills", city: "Buffalo", abbr: "BUF", color: "#3B82F6" },
+  { name: "Panthers", city: "Carolina", abbr: "CAR", color: "#00A3E0" },
+  { name: "Bears", city: "Chicago", abbr: "CHI", color: "#E85D04" },
+  { name: "Bengals", city: "Cincinnati", abbr: "CIN", color: "#FB4F14" },
+  { name: "Browns", city: "Cleveland", abbr: "CLE", color: "#FF3C00" },
+  { name: "Cowboys", city: "Dallas", abbr: "DAL", color: "#4C82FF" },
+  { name: "Broncos", city: "Denver", abbr: "DEN", color: "#FB4F14" },
+  { name: "Lions", city: "Detroit", abbr: "DET", color: "#1E90FF" },
+  { name: "Packers", city: "Green Bay", abbr: "GB", color: "#FFB612" },
+  { name: "Texans", city: "Houston", abbr: "HOU", color: "#E03A3E" },
+  { name: "Colts", city: "Indianapolis", abbr: "IND", color: "#3D6FE0" },
+  { name: "Jaguars", city: "Jacksonville", abbr: "JAX", color: "#D7A22A" },
+  { name: "Chiefs", city: "Kansas City", abbr: "KC", color: "#E31837" },
+  { name: "Rams", city: "Los Angeles", abbr: "LAR", color: "#FFD100" },
+  { name: "Chargers", city: "Los Angeles", abbr: "LAC", color: "#3AA0E8" },
+  { name: "Raiders", city: "Las Vegas", abbr: "LV", color: "#C0C6C8" },
+  { name: "Dolphins", city: "Miami", abbr: "MIA", color: "#00C2C7" },
+  { name: "Vikings", city: "Minnesota", abbr: "MIN", color: "#7B4DFF" },
+  { name: "Patriots", city: "New England", abbr: "NE", color: "#C60C30" },
+  { name: "Saints", city: "New Orleans", abbr: "NO", color: "#D3BC8D" },
+  { name: "Giants", city: "New York", abbr: "NYG", color: "#5B7CFF" },
+  { name: "Jets", city: "New York", abbr: "NYJ", color: "#2F9E6B" },
+  { name: "Eagles", city: "Philadelphia", abbr: "PHI", color: "#21C58B" },
+  { name: "Steelers", city: "Pittsburgh", abbr: "PIT", color: "#FFB612" },
+  { name: "49ers", city: "San Francisco", abbr: "SF", color: "#E23B3B" },
+  { name: "Seahawks", city: "Seattle", abbr: "SEA", color: "#69BE28" },
+  { name: "Buccaneers", city: "Tampa Bay", abbr: "TB", color: "#D50A0A" },
+  { name: "Titans", city: "Tennessee", abbr: "TEN", color: "#4C8DFF" },
+  { name: "Commanders", city: "Washington", abbr: "WAS", color: "#E03A3E" },
 ];
 
 const ALIASES = {
@@ -77,6 +77,64 @@ export const onTeamColor = (hex) => {
 };
 
 export const canonicalTeamName = (value) => findTeam(value)?.name || String(value || "").trim();
+
+const byAbbr = new Map(NFL_TEAMS.map((team) => [team.abbr, team]));
+
+export const teamAbbreviation = (value) => {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  return byAbbr.get(text.toUpperCase())?.abbr || findTeam(text)?.abbr || "";
+};
+
+const choiceList = (question) => {
+  if (Array.isArray(question.choices)) return question.choices.map((choice) => String(choice).trim());
+  return String(question.choices || "")
+    .split(",")
+    .map((choice) => choice.trim())
+    .filter(Boolean);
+};
+
+// Left team replaces the first team choice. Top team replaces the second.
+// Questions already flagged always follow. Unflagged questions follow only when
+// exactly two choices are team names or abbreviations, so Yes/No stays put.
+export const teamChoiceUpdate = (question, leftName, topName) => {
+  const left = teamAbbreviation(leftName);
+  const top = teamAbbreviation(topName);
+  if (!left || !top || left === top) return null;
+
+  const choices = choiceList(question);
+  const teamIndexes = [];
+  choices.forEach((choice, index) => {
+    if (teamAbbreviation(choice)) teamIndexes.push(index);
+  });
+
+  const marked = question.teamChoices === true;
+  if (question.teamChoices === false) return null;
+  if (!marked && teamIndexes.length !== 2) return null;
+
+  const slots = marked ? [0, 1].filter((index) => index < choices.length) : teamIndexes;
+  if (slots.length < 2) return null;
+
+  const previous = slots.map((index) => choices[index]);
+  const nextChoices = [...choices];
+  nextChoices[slots[0]] = left;
+  nextChoices[slots[1]] = top;
+
+  let correctChoice = question.correctChoice ?? null;
+  const correctText = correctChoice == null ? "" : String(correctChoice).trim();
+  if (correctText === previous[0]) correctChoice = left;
+  else if (correctText === previous[1]) correctChoice = top;
+
+  const sameChoices = nextChoices.every((choice, index) => choice === choices[index]);
+  const sameCorrect = (correctChoice ?? null) === (question.correctChoice ?? null);
+
+  return {
+    choices: nextChoices,
+    correctChoice,
+    teamChoices: true,
+    changed: !(sameChoices && sameCorrect && marked),
+  };
+};
 
 export function TeamSwatch({ name }) {
   const team = findTeam(name);

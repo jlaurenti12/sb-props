@@ -69,11 +69,11 @@ service cloud.firestore {
         allow create: if isAuthenticated() && 
                         request.resource.data.user == /databases/$(database)/documents/users/$(request.auth.uid);
         
-        // Users can only update their own entries (if needed)
-        // Admins can update any entry (for scoring corrections)
+        // Admins can update any entry. Owners can edit theirs, but not the paid flag.
         allow update: if isAdmin() || 
                        (isAuthenticated() && 
-                        resource.data.user == /databases/$(database)/documents/users/$(request.auth.uid));
+                        resource.data.user == /databases/$(database)/documents/users/$(request.auth.uid) &&
+                        !('paid' in request.resource.data.diff(resource.data).affectedKeys()));
         
         // Only admins can delete entries
         allow delete: if isAdmin();
