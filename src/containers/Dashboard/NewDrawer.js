@@ -1,6 +1,5 @@
 import React from "react";
 import "../../assets/styles/Leaderboard.css";
-import { IoCheckmark, IoClose, IoRemoveOutline } from "react-icons/io5";
 import {
   Table,
   TableHeader,
@@ -29,27 +28,19 @@ function NewDrawer({
     Incorrect: "danger",
   };
 
-  const answerAccuracy = (response) => {
-    if (response === "Correct") {
-      return (
-        <Chip color={statusColorMap[response]} size="sm" variant="flat">
-          <IoCheckmark fontSize="20px" />
-        </Chip>
-      );
-    } else if (response === "Incorrect") {
-      return (
-        <Chip color={statusColorMap[response]} size="sm" variant="flat">
-          <IoClose fontSize="20px" />
-        </Chip>
-      );
-    } else {
-      return (
-        <Chip color="default" size="sm" variant="flat">
-          <IoRemoveOutline fontSize="20px" />
-        </Chip>
-      );
-    }
-  };
+  const entryChip = (status, entry) => (
+    <Chip
+      color={statusColorMap[status] || "default"}
+      size="md"
+      variant="flat"
+      classNames={{
+        base: "h-auto max-w-full",
+        content: "whitespace-normal text-left",
+      }}
+    >
+      {entry || "—"}
+    </Chip>
+  );
 
   const quiz = quizData || {};
   const entries = userEntries || [];
@@ -89,18 +80,16 @@ function NewDrawer({
                 <Table removeWrapper aria-label="Quiz responses table">
                   <TableHeader>
                     <TableColumn width="46%">QUESTION</TableColumn>
-                    <TableColumn width="28%">ENTRY</TableColumn>
-                    <TableColumn width="28%">CORRECT</TableColumn>
-                    <TableColumn className="w-[50px] max-w-[50px]"></TableColumn>
+                    <TableColumn width="27%">CORRECT</TableColumn>
+                    <TableColumn width="27%">YOUR ENTRY</TableColumn>
                   </TableHeader>
 
                   <TableBody>
                     {entries.map((responses, index) => (
                       <TableRow key={index}>
                         <TableCell width="46%">{responses[0]}</TableCell>
-                        <TableCell width="28%">{responses[1]}</TableCell>
-                        <TableCell width="28%">{responses[2]}</TableCell>
-                        <TableCell className="w-[50px] max-w-[50px]">{answerAccuracy(responses[3])}</TableCell>
+                        <TableCell width="27%">{responses[2]}</TableCell>
+                        <TableCell width="27%">{entryChip(responses[3], responses[1])}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
