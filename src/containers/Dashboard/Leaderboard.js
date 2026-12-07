@@ -1,16 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { db } from "../../services/firebase";
+import { useAuthState } from "react-firebase-hooks/auth";
+import { auth, db } from "../../services/firebase";
 import { IoArrowForwardCircleSharp, IoChevronForward } from "react-icons/io5";
-import {
-  getDocs,
-  collection,
-  doc,
-  getDoc,
-  query,
-  onSnapshot,
-  orderBy,
-  where,
-} from "firebase/firestore";
+import { collection, query, onSnapshot, orderBy } from "firebase/firestore";
 import "../../assets/styles/Leaderboard.css";
 import NewDrawer from "./NewDrawer.js";
 import {
@@ -25,153 +17,128 @@ import {
   Skeleton,
 } from "@heroui/react";
 
-function Leaderboard({ remaining, status, end, year, onStatsReady, onAnswerBreakdownClick }) {
+const shortName = (name) => {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[1].substring(0, 1)}`;
+};
+
+const entryUid = (userField) => {
+  if (!userField) return "";
+  if (typeof userField === "string") return userField;
+  return userField.id || "";
+};
+
+const tiebreakerWinner = (highScores, finalScore) => {
+  let closest = null;
+  highScores.forEach((quiz) => {
+    if (quiz.tiebreaker === finalScore) {
+      closest = quiz;
+    } else if (quiz.tiebreaker < finalScore) {
+      if (closest === null || quiz.tiebreaker > closest.tiebreaker) closest = quiz;
+    }
+  });
+  return closest != null ? closest.user : null;
+};
+
+function Leaderboard({
+  status,
+  end,
+  finalScore,
+  year,
+  onStatsReady,
+  onAnswerBreakdownClick,
+  onPropsData,
+}) {
+  const [user] = useAuthState(auth);
   const [questionList, setQuestionList] = useState([]);
-  const [quizList, setQuizList] = useState([]);
-  const userCollectionRef = collection(db, "users");
+  const [entries, setEntries] = useState([]);
+  const [usersById, setUsersById] = useState({});
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const [entriesLoaded, setEntriesLoaded] = useState(false);
+  const [usersLoaded, setUsersLoaded] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
   const [selectedMax, setSelectedMax] = useState(null);
   const [selectedResponses, setSelectedResponses] = useState([]);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [winner, setWinner] = useState();
 
-  const fetchAnswers = async () => {
-    onSnapshot(
+  const isLoaded = questionsLoaded && entriesLoaded && usersLoaded;
+
+  useEffect(() => {
+    if (!year) return undefined;
+    setQuestionList([]);
+    setEntries([]);
+    setQuestionsLoaded(false);
+    setEntriesLoaded(false);
+    setUsersLoaded(false);
+
+    const unsubQuestions = onSnapshot(
       query(collection(db, "games", year, "propQuestions"), orderBy("order")),
       (snapshot) => {
-        getScores();
-        getQuestionList();
+        setQuestionList(snapshot.docs.map((questionDoc) => ({ ...questionDoc.data(), id: questionDoc.id })));
+        setQuestionsLoaded(true);
       }
     );
-  };
-
-  // Removed fetchStatus - game status is tracked via games/{year} document listener below
-
-  const getScores = async () => {
-    const userData = await getDocs(collection(db, "users"));
-    const filteredUserData = userData.docs.map((doc) => ({
-      ...doc.data(),
-      id: doc.id,
-      quizzes: [],
-    }));
-
-    const docRef = doc(db, "games", year);
-    const docSnap = await getDoc(docRef);
-    const data = docSnap.data();
-    const end = data.gameOver;
-    const final = data.finalScore;
-
-    await Promise.all(
-      filteredUserData.map(async (user) => {
-        const docRef = doc(userCollectionRef, user.id);
-        const c = query(collection(db, "games", year, "propEntries"), where("user", "==", docRef));
-        const a = await getDocs(c);
-
-        const snapshot = a.docs.map((quiz) => ({
-          ...quiz.data(),
-          id: quiz.id,
-        }));
-
-        snapshot.forEach((quiz) => {
-          user.quizzes.push(quiz);
-        });
-      })
-    );
-
-    const answerData = await getDocs(
-      query(collection(db, "games", year, "propQuestions"), orderBy("order"))
-    );
-
-    const filteredAnswerData = answerData.docs.map((doc) => ({
-      ...doc.data(),
-    }));
-    const answers = [];
-    const quizzes = [];
-
-    filteredAnswerData.forEach((question) => {
-      answers.push(question.correctChoice);
+    const unsubEntries = onSnapshot(collection(db, "games", year, "propEntries"), (snapshot) => {
+      setEntries(snapshot.docs.map((entryDoc) => ({ ...entryDoc.data(), id: entryDoc.id })));
+      setEntriesLoaded(true);
+    });
+    const unsubUsers = onSnapshot(collection(db, "users"), (snapshot) => {
+      const next = {};
+      snapshot.docs.forEach((userDoc) => {
+        next[userDoc.id] = userDoc.data();
+      });
+      setUsersById(next);
+      setUsersLoaded(true);
     });
 
-    filteredUserData.forEach((user) => {
-      user.quizzes?.forEach((quiz) => {
-        let score = 0;
-        for (let index = 0; index < quiz.responses.length; index++) {
-          if (quiz.responses[index] === answers[index]) {
-            score++;
-          }
-        }
-        quiz.score = score;
+    return () => {
+      unsubQuestions();
+      unsubEntries();
+      unsubUsers();
+    };
+  }, [year]);
 
-        const bothNames = user.name.trim().split(" ");
-        if (bothNames.length > 1) {
-          const initial = bothNames[1].substring(0, 1);
-          quiz.user = bothNames[0] + " " + initial
-        } else {
-          quiz.user = bothNames[0];
-        }
-
-        quiz.userId = user.id;
-        if (quiz.isCompleted) quizzes.push(quiz);
+  const quizList = useMemo(() => {
+    const answers = questionList.map((question) => question.correctChoice);
+    const quizzes = [];
+    entries.forEach((entry) => {
+      if (!entry.isCompleted) return;
+      const uid = entryUid(entry.user);
+      const person = usersById[uid];
+      if (!person?.name) return;
+      const responses = entry.responses || [];
+      let score = 0;
+      for (let index = 0; index < responses.length; index++) {
+        if (responses[index] === answers[index]) score++;
+      }
+      quizzes.push({
+        ...entry,
+        score,
+        user: shortName(person.name),
+        userId: uid,
       });
     });
-
     quizzes.sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
+    return quizzes;
+  }, [entries, questionList, usersById]);
 
-    setQuizList(quizzes);
-    setIsLoaded(true);
+  const remaining = useMemo(() => {
+    const answered = questionList.filter((question) => question.correctChoice).length;
+    return questionList.length - answered;
+  }, [questionList]);
 
-    if (end) getFinal(quizzes, final);
-  };
-
-  const getFinal = (quizzes, finalScore) => {
-    const max = Math.max(...quizzes.map((o) => o.score));
-    const highScores = [];
-    quizzes.forEach((quiz) => {
-      if (quiz.score === max) {
-        highScores.push(quiz);
-      }
-    });
-
-    if (highScores.length === 1) {
-      setWinner(highScores[0].user);
-    } else {
-      tiebreakerCheck(highScores, finalScore);
-    }
-  };
-
-  const tiebreakerCheck = (highScores, finalScore) => {
-    let closest = null;
-
-    highScores.forEach((quiz) => {
-      if (quiz.tiebreaker === finalScore) {
-        closest = quiz;
-      } else if (quiz.tiebreaker < finalScore) {
-        if (closest === null) {
-          closest = quiz;
-        } else {
-          if (quiz.tiebreaker > closest.tiebreaker) closest = quiz;
-        }
-      }
-    });
-
-    setWinner(closest != null ? closest.user : null);
-  };
-
-  const getQuestionList = async () => {
-    try {
-      const data = await getDocs(
-        query(collection(db, "games",  year, "propQuestions"), orderBy("order"))
-      );
-      const filteredData = data.docs.map((doc) => ({
-        ...doc.data(),
-        id: doc.id,
-      }));
-      setQuestionList(filteredData);
-    } catch (err) {
-      console.error(err);
-    }
-  };
+  const winner = useMemo(() => {
+    if (!end || quizList.length === 0) return null;
+    const max = Math.max(...quizList.map((quiz) => quiz.score));
+    const highScores = quizList.filter((quiz) => quiz.score === max);
+    if (highScores.length === 1) return highScores[0].user;
+    return tiebreakerWinner(highScores, finalScore);
+  }, [end, finalScore, quizList]);
 
   const openDrawer = (quiz, remaining) => {
     let arr = [];
@@ -221,29 +188,23 @@ function Leaderboard({ remaining, status, end, year, onStatsReady, onAnswerBreak
   };
 
   useEffect(() => {
-    if (year) {
-      fetchAnswers();
-      getQuestionList();
-    }
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year]);
-
-  // Refetch when game doc changes (e.g. admin sets game over / final score) so winner updates without refresh
-  useEffect(() => {
-    if (!year) return;
-    const unsub = onSnapshot(doc(db, "games", year), () => {
-      getScores();
-    });
-    return () => unsub();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year]);
-
-  useEffect(() => {
     if (onStatsReady) {
       onStatsReady({ entryCount: quizList.length, winner: winner ?? null });
     }
   }, [quizList.length, winner, onStatsReady]);
+
+  useEffect(() => {
+    if (!onPropsData || !isLoaded) return;
+    const uid = user?.uid;
+    onPropsData({
+      questions: questionList,
+      answers: questionList.map((question) => question.correctChoice),
+      myQuizzes: quizList.filter((quiz) => quiz.userId === uid),
+      name: shortName(usersById[uid]?.name || ""),
+      remaining,
+      loaded: true,
+    });
+  }, [isLoaded, onPropsData, questionList, quizList, remaining, user, usersById]);
 
   // During the game: all entries tied for top score; when game over we show single winner
   const currentLeaders = useMemo(() => {

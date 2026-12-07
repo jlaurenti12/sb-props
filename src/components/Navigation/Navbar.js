@@ -2,14 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { useNavigate, NavLink, useLocation } from "react-router-dom";
 import { auth, logout, db } from "../../services/firebase.js";
-import {
-  doc,
-  getDocs,
-  collection,
-  query,
-  where,
-  onSnapshot,
-} from "firebase/firestore";
+import { doc, collection, onSnapshot } from "firebase/firestore";
 import { FiChevronDown } from "react-icons/fi";
 import {
   Button,
@@ -24,93 +17,35 @@ import {
   Avatar,
   Skeleton,
 } from "@heroui/react";
-import mainLogo from "../../assets/images/sb_logo_lx.png";
+import mainLogo from "../../assets/images/sb_logo_lxi.svg";
 
 const Navigation = ({getCurrentYear}) => {
   const [user, loading] = useAuthState(auth);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [initials, setInitials] = useState("");
-  const [isAdmin, setIsAdmin] = useState("false");
-  const userCollectionRef = collection(db, "users");
+  const [isAdmin, setIsAdmin] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const [isLoaded, setIsLoaded] = useState(false);
   const [years, setYears] = useState([]);
   const [isYearDropdownOpen, setIsYearDropdownOpen] = useState(false);
-
-  let z;
   const [currentYear, setCurrentYear] = useState();
   const isQuizPage = location.pathname.startsWith("/quiz");
 
-
-  const fetchYear = async (year) => {
-    z = await getCurrentYear(year);
-    fetchUser(z);
-  }
-
-  const fetchUser = (year) => {
-    try {
-      const q = query(userCollectionRef, where("uid", "==", user?.uid));
-      setCurrentYear(year);
-
-      onSnapshot(q, (querySnapshot) => {
-        var test = querySnapshot.docs;
-        if (test.length > 0) {
-          fetchUserInfo();
-        }
-      });
-
-      onSnapshot(doc(db, "games", year), (snapshot) => {
-        getGameStatus();
-      });      
-    } catch (err) {
-      console.error(err);
-      alert("An error occured while fetching user data");
-    }
-  };
-
-
-  const getGameStatus = async () => {
-    const d = [];
-    const a = collection(db, "games");
-    const b = await getDocs(a);
-    const c = b.docs.map((doc) => ({
-      ...doc.data(),
-      id: doc.id
-    }));
-    c.forEach((y) => {
-      d.push({key: y.id, label: y.id})
-    });
-    const e = d.toReversed();
-    setYears(e);
-  };
-
-  const fetchUserInfo = async () => {
-    try {
-      const a = query(userCollectionRef, where("uid", "==", user?.uid));
-      const person = await getDocs(a);
-      const data = person.docs[0].data();
-      setIsAdmin(data.isAdmin);
-      setEmail(data.email);
-      setName(data.name);
-      const inits = data.name
-        .match(/(\b\S)?/g)
-        .join("")
-        .match(/(^\S|\S$)?/g)
-        .join("")
-        .toUpperCase();
-      setInitials(inits);
-      setIsLoaded(true);
-    } catch (err) {
-      console.error(err);
-    }
+  const initialsFor = (fullName) => {
+    const safe = String(fullName || "").trim();
+    if (!safe) return "";
+    const parts = safe.match(/(\b\S)?/g);
+    if (!parts) return "";
+    const edges = parts.join("").match(/(^\S|\S$)?/g);
+    return edges ? edges.join("").toUpperCase() : "";
   };
 
   const handleSelectionChange = (year) => {
     getCurrentYear(year);
-    fetchYear(year);
-  } 
+    setCurrentYear(year);
+  };
 
   useEffect(() => {
     if (loading) return;
@@ -119,16 +54,40 @@ const Navigation = ({getCurrentYear}) => {
       if (!publicPaths.includes(location.pathname)) {
         navigate("/");
       }
-      return;
     }
+  }, [loading, location.pathname, navigate, user]);
 
-    fetchYear();
-
-
-    // CRA/Vercel builds run with CI=true; we intentionally only re-run this
-    // effect when auth state changes.
+  useEffect(() => {
+    if (loading || !user) return;
+    setCurrentYear((current) => current || getCurrentYear());
+    // Only set the default year once. Later route changes must not reset it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, loading, location.pathname]);
+  }, [loading, user]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const unsubscribe = onSnapshot(doc(db, "users", user.uid), (snapshot) => {
+      const data = snapshot.data();
+      if (!data) return;
+      setIsAdmin(data.isAdmin === true);
+      setEmail(data.email || "");
+      setName(data.name || "");
+      setInitials(initialsFor(data.name));
+      setIsLoaded(true);
+    });
+    return unsubscribe;
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const unsubscribe = onSnapshot(collection(db, "games"), (snapshot) => {
+      const nextYears = snapshot.docs
+        .map((gameDoc) => ({ key: gameDoc.id, label: gameDoc.id }))
+        .sort((a, b) => b.key.localeCompare(a.key));
+      setYears(nextYears);
+    });
+    return unsubscribe;
+  }, [user]);
 
   return (
     <>
@@ -140,8 +99,8 @@ const Navigation = ({getCurrentYear}) => {
                 <Skeleton className="rounded-lg" isLoaded={isLoaded}>
                   <Image
                     height="40"
-                    width="40"
-                    alt="Event image"
+                    className="h-10 w-auto"
+                    alt="Super Bowl LXI"
                     src={mainLogo}
                     radius="none"
                   />

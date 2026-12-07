@@ -1,18 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { useNavigate } from "react-router-dom";
 import { auth, db } from "../../services/firebase";
 import { IoArrowForwardCircleSharp } from "react-icons/io5";
-import {
-  getDocs,
-  collection,
-  getDoc,
-  doc,
-  query,
-  where,
-  onSnapshot,
-  orderBy,
-} from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 import Leaderboard from "./Leaderboard";
 import NewDrawer from "./NewDrawer.js";
 import AnswerBreakdownDrawer from "./AnswerBreakdownDrawer.js";
@@ -48,7 +39,6 @@ function Dashboard({year}) {
   const [user, loading] = useAuthState(auth);
   const [questionList, setQuestionList] = useState([]);
   const navigate = useNavigate();
-  const userCollectionRef = collection(db, "users");
   const [quizList, setQuizList] = useState([]);
   const [name, setName] = useState("");
   const [remainingQuestions, setRemainingQuestions] = useState();
@@ -57,6 +47,7 @@ function Dashboard({year}) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [gameStarted, setGameStarted] = useState();
   const [gameOver, setGameOver] = useState();
+  const [finalScore, setFinalScore] = useState();
   const [boxesEnabled, setBoxesEnabled] = useState(false);
   const [statusYear, setStatusYear] = useState(null);
   const [seasonTab, setSeasonTab] = useState("props");
@@ -66,49 +57,6 @@ function Dashboard({year}) {
   const [isBreakdownOpen, setIsBreakdownOpen] = useState(false);
   const [toast, setToast] = useState({ show: false, color: "success", title: "", description: "" });
   const prevAnswersRef = useRef([]);
-
-  const fetchUser = () => {
-
-    try {
-      const q = query(userCollectionRef, where("uid", "==", user?.uid));
-
-      onSnapshot(q, (querySnapshot) => {
-        var test = querySnapshot.docs;
-        if (test.length > 0) {
-          const data = querySnapshot?.docs[0].data();
-          const bothNames = data.name.trim().split(" ");
-          if (bothNames.length > 1) {
-            const initial = bothNames[1].substring(0, 1);
-            setName(bothNames[0] + " " + initial);
-          } else {
-            setName(bothNames[0]);
-          }
-
-          fetchUserStatus();
-          getGameStatus();
-          getQuestionList();
-        }
-      });
-
-      onSnapshot(doc(db, "games", year), (snapshot) => {
-        getGameStatus();
-      });
-    } catch (err) {
-      console.error(err);
-      alert("An error occured while fetching user data");
-    }
-  };
-
-  const getGameStatus = async () => {
-    const docRef = doc(db, "games", year);
-
-    const docSnap = await getDoc(docRef);
-    const data = docSnap.data();
-    setGameStarted(data.gameStatus);
-    setGameOver(data.gameOver);
-    setBoxesEnabled(data.boxesEnabled === true);
-    setStatusYear(year);
-  };
 
   const selectSeasonTab = (key) => {
     const next = key === "boxes" ? "boxes" : "props";
@@ -120,132 +68,42 @@ function Dashboard({year}) {
     }
   };
 
-  const getRemainingQuestions = (questions) => {
-    let answeredCount = 0;
-    questions.forEach((question) => {
-      if (question.correctChoice) answeredCount++;
-    });
-    setRemainingQuestions(questions.length - answeredCount);
-  };
+  const onPropsData = useCallback((payload) => {
+    setQuestionList(payload.questions);
+    setQuizList(payload.myQuizzes);
+    setName(payload.name);
+    setRemainingQuestions(payload.remaining);
+    setIsLoaded(true);
 
-  const getQuestionList = async () => {
-    try {
-      onSnapshot(
-        query(collection(db, "games", year, "propQuestions"), orderBy("order")),
-        (snapshot) => {
-          const filteredData = snapshot.docs.map((doc) => ({
-            ...doc.data(),
-            id: doc.id,
-          }));
-          setQuestionList(filteredData);
-          getRemainingQuestions(filteredData);
-          getScores();
-        }
-      );
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const getScores = async () => {
-    const docRef = doc(userCollectionRef, user?.uid);
-    const docSnap = await getDoc(docRef);
-    const person = docSnap.data();
-    const c = query(collection(db, "games", year, "propEntries"), where("user", "==", docRef));
-    const a = await getDocs(c);
-
-    const data = a.docs.map((quiz) => ({
-      ...quiz.data(),
-      id: quiz.id,
-    }));
-
-    const answerData = await getDocs(
-      query(collection(db, "games", year, "propQuestions"), orderBy("order"))
-    );
-
-    const filteredAnswerData = answerData.docs.map((doc) => ({
-      ...doc.data(),
-    }));
-    const answers = [];
-    const quizzes = [];
-
-    filteredAnswerData.forEach((question) => {
-      answers.push(question.correctChoice);
-    });
-
+    const answers = payload.answers;
     const isRevealed = (choice) =>
       choice != null && choice !== "" && choice !== "N/A" && choice !== "Push";
 
-    data.forEach((quiz) => {
-      let score = 0;
-      for (let index = 0; index < quiz.responses.length; index++) {
-        if (quiz.responses[index] === answers[index]) {
-          score++;
-        }
-      }
-      quiz.score = score;
-      quiz.user = person.name;
-      quiz.userId = person.uid;
-      quiz.id = a.docs[0].id;
-      quizzes.push(quiz);
-    });
-
-    quizzes.sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
-
-    // Check for newly revealed questions and show toast
-    if (quizzes.length > 0 && prevAnswersRef.current.length > 0) {
-      const userQuiz = quizzes[0];
+    if (payload.myQuizzes.length > 0 && prevAnswersRef.current.length > 0) {
+      const userQuiz = payload.myQuizzes[0];
       for (let i = 0; i < answers.length; i++) {
         const wasRevealed = isRevealed(prevAnswersRef.current[i]);
         const isNowRevealed = isRevealed(answers[i]);
-        
         if (!wasRevealed && isNowRevealed) {
-          // This question was just revealed
-          const question = filteredAnswerData[i];
+          const question = payload.questions[i];
           const userAnswer = userQuiz.responses[i];
           const isCorrect = userAnswer === answers[i];
-          
           setToast({
             show: true,
             color: isCorrect ? "success" : "danger",
             title: isCorrect ? "Correct" : "Incorrect",
             description: `Your answer "${userAnswer}" to "${question.prompt}" was ${isCorrect ? "correct!" : "incorrect :("}`,
           });
-          
-          // Only show toast for the first newly revealed question
           break;
         }
       }
     }
-    
+
     prevAnswersRef.current = [...answers];
-
-    setQuizList(quizzes);
-    setIsLoaded(true);
-  };
-
-  const fetchUserStatus = async () => {
-    try {
-      const docRef = doc(userCollectionRef, user?.uid);
-      const c = query(collection(db, "games", year, "propEntries"), where("user", "==", docRef));
-      const r = await getDocs(c);
-
-      const filteredData = r.docs.map((doc) => ({
-        ...doc.data(),
-        id: doc.id,
-      }));
-      filteredData.sort((a, b) => parseFloat(b.score) - parseFloat(a.score));
-      setQuizList(filteredData);
-    } catch (err) {
-      console.error(err);
-      alert("An error occured while fetching user data");
-    }
-  };
+  }, []);
 
   const onStartQuiz = async () => {
-    const person = doc(userCollectionRef, user?.uid);
-    const test = person.id;
-    return navigate("/quiz", { state: { id: test, year: year } });
+    return navigate("/quiz", { state: { id: user?.uid, year: year } });
   };
 
   const openDrawer = (quiz, remaining) => {
@@ -300,21 +158,31 @@ function Dashboard({year}) {
   // } 
 
   useEffect(() => {
-    // Reset the answers ref when year changes to prevent false toast triggers
     prevAnswersRef.current = [];
     setStatusYear(null);
+    setIsLoaded(false);
+    setQuizList([]);
+    setQuestionList([]);
     setSeasonTab(year ? readSeasonTab(year) : "props");
   }, [year]);
 
   useEffect(() => {
-    if (loading) {
-      return;
-    }
-    if (!user) return navigate("/");
-    if (year) fetchUser();
-    
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, loading, year]);
+    if (loading) return;
+    if (!user) navigate("/");
+  }, [loading, navigate, user]);
+
+  useEffect(() => {
+    if (!user || !year) return undefined;
+    const unsubscribe = onSnapshot(doc(db, "games", year), (snapshot) => {
+      const data = snapshot.data() || {};
+      setGameStarted(data.gameStatus);
+      setGameOver(data.gameOver);
+      setFinalScore(data.finalScore);
+      setBoxesEnabled(data.boxesEnabled === true);
+      setStatusYear(year);
+    });
+    return unsubscribe;
+  }, [user, year]);
 
   useEffect(() => {
     if (!toast.show) return;
@@ -445,12 +313,13 @@ function Dashboard({year}) {
         />
 
         <Leaderboard
-          remaining={remainingQuestions}
           status={gameStarted}
           end={gameOver}
+          finalScore={finalScore}
           year={year}
           onStatsReady={setLeaderboardStats}
           onAnswerBreakdownClick={() => setIsBreakdownOpen(true)}
+          onPropsData={onPropsData}
         />
       </div>
       )}
