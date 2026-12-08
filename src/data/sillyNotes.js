@@ -1,6 +1,6 @@
 const NOTES = [
-  "fancy stickers",
-  "pizza tax",
+  "beamer, benz, or bentley",
+  "knicks in 5",
   "cat rent",
   "mystery snacks",
   "tiny hat fund",
