@@ -180,7 +180,6 @@ function Admin({ year }) {
   const [gameOver, setGameOver] = useState();
   const [propsEnabled, setPropsEnabled] = useState(true);
   const [boxesEnabled, setBoxesEnabled] = useState(false);
-  const [boxesStatus, setBoxesStatus] = useState("setup");
   const [numbersDrawn, setNumbersDrawn] = useState(false);
   const [rowTeam, setRowTeam] = useState("");
   const [colTeam, setColTeam] = useState("");
@@ -218,7 +217,6 @@ function Admin({ year }) {
     setGameOver(data.gameOver);
     setPropsEnabled(data.propsEnabled !== false);
     setBoxesEnabled(data.boxesEnabled === true);
-    setBoxesStatus(data.boxesStatus === "locked" ? "locked" : "open");
     setNumbersDrawn(
       Array.isArray(data.boxRowNumbers) &&
         data.boxRowNumbers.length === 10 &&
@@ -270,9 +268,8 @@ function Admin({ year }) {
       }
       await updateDoc(statusDoc, next);
       setBoxesEnabled(enabled);
-      if (enabled && gameStarted) {
-        setBoxesStatus("locked");
-        if (!numbersDrawn) setNumbersDrawn(true);
+      if (enabled && gameStarted && !numbersDrawn) {
+        setNumbersDrawn(true);
       }
     });
   };
@@ -727,13 +724,6 @@ function Admin({ year }) {
               </p>
               {boxesEnabled && (
                 <div>
-                  {/* <p className="text-xs text-default-500">
-                    {boxesStatus === "locked"
-                      ? numbersDrawn
-                        ? "Numbers are on the board."
-                        : "Claims are closed. Draw numbers when you are ready."
-                      : "People can pick squares and submit an entry. Numbers stay hidden."}
-                  </p> */}
                   {numbersDrawn && (
                     <div className="mt-6 pt-6 border-t border-default-200 flex flex-col items-start gap-2 w-full min-w-0">
                       <h3 className="text-sm font-medium text-default-600 mb-3">Quarter scores</h3>
