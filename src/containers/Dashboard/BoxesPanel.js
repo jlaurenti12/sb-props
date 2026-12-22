@@ -107,7 +107,7 @@ function BoxesPanel({ year }) {
     const unsubscribe = onSnapshot(doc(db, "games", year), (snapshot) => {
       const data = snapshot.data() || {};
       const status = data.boxesStatus;
-      setBoxesStatus(status === "open" || status === "locked" ? status : "setup");
+      setBoxesStatus(status === "locked" ? "locked" : "open");
       setBoxPrice(typeof data.boxPrice === "number" ? data.boxPrice : null);
       setVenmoHandle(
         typeof data.venmoHandle === "string" ? data.venmoHandle.trim().replace(/^@/, "") : ""
@@ -309,11 +309,9 @@ function BoxesPanel({ year }) {
       ? numbersUp
         ? ""
         : "Claims are closed. Numbers haven't been drawn."
-      : boxesStatus === "open"
-        ? boardLoaded
-          ? `Tap an open square to take it. ${squaresLeft} ${squaresLeft === 1 ? "box remains" : "boxes remain"}.`
-          : "Tap an open square to take it."
-        : "Claims haven't opened yet.";
+      : boardLoaded
+        ? `Tap an open square to take it. ${squaresLeft} ${squaresLeft === 1 ? "box remains" : "boxes remain"}.`
+        : "Tap an open square to take it.";
 
   const draftTotal = drafts.length * pricePerSquare;
   const balanceAfterSubmit =

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { auth, db } from "../../services/firebase.js";
 import { useNavigate, NavLink } from "react-router-dom";
@@ -21,6 +21,8 @@ import {
   Button,
   Chip,
   Switch,
+  Spinner,
+  Skeleton,
   Select,
   SelectItem,
   Table,
@@ -33,7 +35,6 @@ import {
 import QuestionDrawer from "./QuestionDrawer.js";
 import PaymentsDrawer from "./PaymentsDrawer.js";
 import { IoPencil, IoReorderThree } from "react-icons/io5";
-import { IoCheckmark, IoClose } from "react-icons/io5";
 import { NFL_TEAMS, TeamSwatch, canonicalTeamName, findTeam, teamAbbreviation, teamChoiceUpdate } from "../../data/nflTeams";
 import { BOX_QUARTERS } from "../../data/boxQuarters";
 
@@ -106,16 +107,19 @@ function Admin({ year }) {
       order: questionList.length + 1,
     };
     if (useTeams) question.teamChoices = true;
-    try {
-      await addDoc(questionsCollectionRef, question);
-      setQuestionNotice("");
-      setFollowTeams(false);
-      getQuestionList();
-      return true;
-    } catch (err) {
-      console.error(err);
-      return false;
-    }
+    let saved = false;
+    await runPending("question", async () => {
+      try {
+        await addDoc(questionsCollectionRef, question);
+        setQuestionNotice("");
+        setFollowTeams(false);
+        getQuestionList();
+        saved = true;
+      } catch (err) {
+        console.error(err);
+      }
+    });
+    return saved;
   };
 
   // For drawer
@@ -174,6 +178,7 @@ function Admin({ year }) {
   // For game status
   const [gameStarted, setGameStarted] = useState();
   const [gameOver, setGameOver] = useState();
+  const [propsEnabled, setPropsEnabled] = useState(true);
   const [boxesEnabled, setBoxesEnabled] = useState(false);
   const [boxesStatus, setBoxesStatus] = useState("setup");
   const [numbersDrawn, setNumbersDrawn] = useState(false);
@@ -188,21 +193,32 @@ function Admin({ year }) {
   });
   const [scoreNotice, setScoreNotice] = useState("");
   const [finalScore, setFinalScore] = useState(null);
-  const [isEditingFinalScore, setIsEditingFinalScore] = useState(false);
-  const [editFinalScoreValue, setEditFinalScoreValue] = useState("");
+  const [finalScoreDraft, setFinalScoreDraft] = useState("");
   const statusDoc = doc(db, "games", currentYear);
+  const [pending, setPending] = useState(null);
+  const pendingRef = useRef(null);
+
+  const runPending = async (key, work) => {
+    if (pendingRef.current) return false;
+    pendingRef.current = key;
+    setPending(key);
+    try {
+      await work();
+      return true;
+    } finally {
+      pendingRef.current = null;
+      setPending(null);
+    }
+  };
 
   const getGameStatus = async () => {
     const docSnap = await getDoc(statusDoc);
-    const data = docSnap.data();
+    const data = docSnap.data() || {};
     setGameStarted(data.gameStatus);
     setGameOver(data.gameOver);
+    setPropsEnabled(data.propsEnabled !== false);
     setBoxesEnabled(data.boxesEnabled === true);
-    setBoxesStatus(
-      data.boxesStatus === "open" || data.boxesStatus === "locked"
-        ? data.boxesStatus
-        : "setup"
-    );
+    setBoxesStatus(data.boxesStatus === "locked" ? "locked" : "open");
     setNumbersDrawn(
       Array.isArray(data.boxRowNumbers) &&
         data.boxRowNumbers.length === 10 &&
@@ -223,89 +239,86 @@ function Admin({ year }) {
     }
     setQuarterScores(nextScores);
     setFinalScore(data.finalScore != null ? data.finalScore : null);
+    setFinalScoreDraft(data.finalScore != null && data.finalScore !== "" ? String(data.finalScore) : "");
+  };
+
+  const changePropsEnabled = async (enabled) => {
+    await runPending("props", async () => {
+      await updateDoc(statusDoc, { propsEnabled: enabled });
+      setPropsEnabled(enabled);
+    });
+  };
+
+  const shuffledDigits = () => {
+    const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    for (let i = digits.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [digits[i], digits[j]] = [digits[j], digits[i]];
+    }
+    return digits;
   };
 
   const changeBoxesEnabled = async (enabled) => {
-    await updateDoc(statusDoc, { boxesEnabled: enabled });
-    setBoxesEnabled(enabled);
-  };
-
-  const changeBoxesStatus = async (status) => {
-    await updateDoc(statusDoc, { boxesStatus: status });
-    setBoxesStatus(status);
-  };
-
-  const drawBoxNumbers = async () => {
-    if (
-      numbersDrawn &&
-      !window.confirm("Redraw the numbers? This replaces the digits on the board.")
-    ) {
-      return;
-    }
-    const shuffle = () => {
-      const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-      for (let i = digits.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [digits[i], digits[j]] = [digits[j], digits[i]];
+    await runPending("boxes", async () => {
+      const next = { boxesEnabled: enabled };
+      if (enabled && gameStarted) {
+        next.boxesStatus = "locked";
+        if (!numbersDrawn) {
+          next.boxRowNumbers = shuffledDigits();
+          next.boxColNumbers = shuffledDigits();
+        }
       }
-      return digits;
-    };
-    await updateDoc(statusDoc, {
-      boxRowNumbers: shuffle(),
-      boxColNumbers: shuffle(),
+      await updateDoc(statusDoc, next);
+      setBoxesEnabled(enabled);
+      if (enabled && gameStarted) {
+        setBoxesStatus("locked");
+        if (!numbersDrawn) setNumbersDrawn(true);
+      }
     });
-    setNumbersDrawn(true);
-  };
-
-  const clearBoxNumbers = async () => {
-    if (!window.confirm("Clear the numbers? The board goes back to blank axes.")) return;
-    await updateDoc(statusDoc, {
-      boxRowNumbers: deleteField(),
-      boxColNumbers: deleteField(),
-    });
-    setNumbersDrawn(false);
   };
 
   const saveBoxTeams = async () => {
     const left = rowTeam.trim();
     const top = colTeam.trim();
-    await updateDoc(statusDoc, {
-      boxRowTeam: left || deleteField(),
-      boxColTeam: top || deleteField(),
-    });
-    setRowTeam(left);
-    setColTeam(top);
+    await runPending("teams", async () => {
+      await updateDoc(statusDoc, {
+        boxRowTeam: left || deleteField(),
+        boxColTeam: top || deleteField(),
+      });
+      setRowTeam(left);
+      setColTeam(top);
 
-    const leftAbbr = teamAbbreviation(left);
-    const topAbbr = teamAbbreviation(top);
-    if (!leftAbbr || !topAbbr || leftAbbr === topAbbr) {
-      setTeamNotice("Teams saved. Pick two different teams to fill the prop choices.");
-      return;
-    }
+      const leftAbbr = teamAbbreviation(left);
+      const topAbbr = teamAbbreviation(top);
+      if (!leftAbbr || !topAbbr || leftAbbr === topAbbr) {
+        setTeamNotice("Teams saved. Pick two different teams to fill the prop choices.");
+        return;
+      }
 
-    const questionsRef = collection(db, "games", currentYear, "propQuestions");
-    const snapshot = await getDocs(questionsRef);
-    const batch = writeBatch(db);
-    let matched = 0;
-    let updated = 0;
-    snapshot.docs.forEach((questionDoc) => {
-      const next = teamChoiceUpdate({ id: questionDoc.id, ...questionDoc.data() }, left, top);
-      if (!next) return;
-      matched += 1;
-      if (!next.changed) return;
-      const { changed, ...fields } = next;
-      batch.update(questionDoc.ref, fields);
-      updated += 1;
+      const questionsRef = collection(db, "games", currentYear, "propQuestions");
+      const snapshot = await getDocs(questionsRef);
+      const batch = writeBatch(db);
+      let matched = 0;
+      let updated = 0;
+      snapshot.docs.forEach((questionDoc) => {
+        const next = teamChoiceUpdate({ id: questionDoc.id, ...questionDoc.data() }, left, top);
+        if (!next) return;
+        matched += 1;
+        if (!next.changed) return;
+        const { changed, ...fields } = next;
+        batch.update(questionDoc.ref, fields);
+        updated += 1;
+      });
+      if (updated > 0) await batch.commit();
+      setTeamNotice(
+        updated > 0
+          ? `Teams saved. ${updated} ${updated === 1 ? "question now uses" : "questions now use"} ${leftAbbr} and ${topAbbr}.`
+          : matched > 0
+            ? `Teams saved. Those questions already use ${leftAbbr} and ${topAbbr}.`
+            : "Teams saved. No prop questions were using the two teams."
+      );
+      getQuestionList();
     });
-    if (updated > 0) await batch.commit();
-    setTeamNotice(
-      updated > 0
-        ? `Teams saved. ${updated} ${updated === 1 ? "question now uses" : "questions now use"} ${leftAbbr} and ${topAbbr}.`
-        : matched > 0
-          ? `Teams saved. Those questions already use ${leftAbbr} and ${topAbbr}.`
-          : "Teams saved. No prop questions were using the two teams."
-    );
-    getQuestionList();
   };
 
   const saveQuarterScores = async () => {
@@ -322,48 +335,79 @@ function Admin({ year }) {
       next[quarter.id] = { row: Number(rowValue.trim()), col: Number(colValue.trim()) };
     }
     setScoreNotice("");
-    await updateDoc(statusDoc, {
-      boxQuarterScores: Object.keys(next).length > 0 ? next : deleteField(),
+    await runPending("scores", async () => {
+      await updateDoc(statusDoc, {
+        boxQuarterScores: Object.keys(next).length > 0 ? next : deleteField(),
+      });
     });
   };
 
   const clearQuarterScores = async () => {
     if (!window.confirm("Clear the quarter scores? Winners go back to upcoming.")) return;
-    setScoreNotice("");
-    setQuarterScores({ q1: ["", ""], half: ["", ""], q3: ["", ""], final: ["", ""] });
-    await updateDoc(statusDoc, { boxQuarterScores: deleteField() });
+    await runPending("clearScores", async () => {
+      setScoreNotice("");
+      await updateDoc(statusDoc, { boxQuarterScores: deleteField() });
+      setQuarterScores({ q1: ["", ""], half: ["", ""], q3: ["", ""], final: ["", ""] });
+    });
   };
 
   const changeStatus = async () => {
-    gameStarted === true
-      ? await updateDoc(statusDoc, { gameStatus: false })
-      : await updateDoc(statusDoc, { gameStatus: true });
-    getGameStatus();
+    await runPending("status", async () => {
+      if (gameStarted === true) {
+        const next = { gameStatus: false };
+        if (boxesEnabled) {
+          next.boxesStatus = "open";
+          next.boxRowNumbers = deleteField();
+          next.boxColNumbers = deleteField();
+        }
+        await updateDoc(statusDoc, next);
+        if (boxesEnabled) setNumbersDrawn(false);
+      } else {
+        const next = { gameStatus: true };
+        if (boxesEnabled) {
+          next.boxesStatus = "locked";
+          if (!numbersDrawn) {
+            next.boxRowNumbers = shuffledDigits();
+            next.boxColNumbers = shuffledDigits();
+          }
+        }
+        await updateDoc(statusDoc, next);
+        if (boxesEnabled) setNumbersDrawn(true);
+      }
+      getGameStatus();
+    });
   };
 
   const changeEnd = async () => {
-    gameOver === true
-      ? await updateDoc(statusDoc, { gameOver: false })
-      : await updateDoc(statusDoc, { gameOver: true });
-    getGameStatus();
+    await runPending("end", async () => {
+      gameOver === true
+        ? await updateDoc(statusDoc, { gameOver: false })
+        : await updateDoc(statusDoc, { gameOver: true });
+      getGameStatus();
+    });
   };
 
-  const saveFinalScore = async (value) => {
-    await updateDoc(statusDoc, { finalScore: value });
-    setFinalScore(value);
-    setIsEditingFinalScore(false);
-    setEditFinalScoreValue("");
-    getGameStatus();
+  const saveFinalScore = async () => {
+    const value = finalScoreDraft.trim();
+    if (value === "") return;
+    await runPending("final", async () => {
+      await updateDoc(statusDoc, { finalScore: value });
+      setFinalScore(value);
+      setFinalScoreDraft(value);
+    });
   };
 
-  const startEditFinalScore = () => {
-    setEditFinalScoreValue(finalScore ?? "");
-    setIsEditingFinalScore(true);
-  };
-
-  const cancelEditFinalScore = () => {
-    setIsEditingFinalScore(false);
-    setEditFinalScoreValue("");
+  const clearFinalScore = async () => {
+    if (finalScore == null || finalScore === "") {
+      setFinalScoreDraft("");
+      return;
+    }
+    if (!window.confirm("Clear the final score?")) return;
+    await runPending("clearFinal", async () => {
+      await updateDoc(statusDoc, { finalScore: deleteField() });
+      setFinalScore(null);
+      setFinalScoreDraft("");
+    });
   };
 
   const populate2027CorrectChoices = async () => {
@@ -373,23 +417,25 @@ function Admin({ year }) {
       )
     )
       return;
-    try {
-      const targetRef = collection(db, "games", "2027", "propQuestions");
-      const snapshot = await getDocs(query(targetRef, orderBy("order")));
-      let updated = 0;
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        const choices = Array.isArray(data.choices) ? data.choices : data.choices ? [data.choices] : [];
-        const firstChoice = choices.length > 0 ? String(choices[0]).trim() : null;
-        await updateDoc(doc(targetRef, d.id), { correctChoice: firstChoice });
-        updated++;
+    await runPending("populate", async () => {
+      try {
+        const targetRef = collection(db, "games", "2027", "propQuestions");
+        const snapshot = await getDocs(query(targetRef, orderBy("order")));
+        let updated = 0;
+        for (const d of snapshot.docs) {
+          const data = d.data();
+          const choices = Array.isArray(data.choices) ? data.choices : data.choices ? [data.choices] : [];
+          const firstChoice = choices.length > 0 ? String(choices[0]).trim() : null;
+          await updateDoc(doc(targetRef, d.id), { correctChoice: firstChoice });
+          updated++;
+        }
+        alert(`Set correct choice (first choice) for ${updated} 2027 questions.`);
+        if (currentYear === "2027") getQuestionList();
+      } catch (err) {
+        console.error(err);
+        alert("Failed: " + err.message);
       }
-      alert(`Set correct choice (first choice) for ${updated} 2027 questions.`);
-      if (currentYear === "2027") getQuestionList();
-    } catch (err) {
-      console.error(err);
-      alert("Failed: " + err.message);
-    }
+    });
   };
 
   const clear2027CorrectChoices = async () => {
@@ -399,33 +445,37 @@ function Admin({ year }) {
       )
     )
       return;
-    try {
-      const targetRef = collection(db, "games", "2027", "propQuestions");
-      const snapshot = await getDocs(query(targetRef, orderBy("order")));
-      for (const d of snapshot.docs) {
-        await updateDoc(doc(targetRef, d.id), { correctChoice: null });
+    await runPending("clearCorrect", async () => {
+      try {
+        const targetRef = collection(db, "games", "2027", "propQuestions");
+        const snapshot = await getDocs(query(targetRef, orderBy("order")));
+        for (const d of snapshot.docs) {
+          await updateDoc(doc(targetRef, d.id), { correctChoice: null });
+        }
+        alert(`Cleared correct choice from ${snapshot.docs.length} 2027 questions.`);
+        if (currentYear === "2027") getQuestionList();
+      } catch (err) {
+        console.error(err);
+        alert("Failed: " + err.message);
       }
-      alert(`Cleared correct choice from ${snapshot.docs.length} 2027 questions.`);
-      if (currentYear === "2027") getQuestionList();
-    } catch (err) {
-      console.error(err);
-      alert("Failed: " + err.message);
-    }
+    });
   };
 
   // for checking admin status
   const [user, loading] = useAuthState(auth);
-  const [isAdmin, setIsAdmin] = useState("false");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [pageReady, setPageReady] = useState(false);
 
   const fetchUserStatus = async () => {
     try {
       const q = query(collection(db, "users"), where("uid", "==", user.uid));
       const doc = await getDocs(q);
       const snapshot = doc.docs[0];
-      const data = snapshot.data();
-      setIsAdmin(data.isAdmin);
+      const data = snapshot?.data();
+      setIsAdmin(data?.isAdmin === true);
     } catch (err) {
       console.error(err);
+      setIsAdmin(false);
       alert("An error occured while fetching user data");
     }
   };
@@ -434,10 +484,23 @@ function Admin({ year }) {
     if (loading) return;
     if (!user) return navigate("/");
 
-    fetchUserStatus();
-    getQuestionList();
-    getGameStatus();
+    let cancelled = false;
+    setPageReady(false);
     setSelectedQuestion(null);
+
+    Promise.all([
+      fetchUserStatus(),
+      getQuestionList(),
+      getGameStatus().catch((err) => {
+        console.error(err);
+      }),
+    ]).finally(() => {
+      if (!cancelled) setPageReady(true);
+    });
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, loading, currentYear]);
 
@@ -448,137 +511,232 @@ function Admin({ year }) {
 
   return (
     <div className="flex flex-col items-center px-4 sm:px-6 w-full min-w-0 pb-8">
-      {isAdmin ? (
+      {!pageReady ? (
         <div className="space-y-6 sm:space-y-8 max-w-5xl w-full">
-          {/* Game controls section */}
           <section>
             <h2 className="text-lg font-semibold mb-4 text-foreground">
-              Game controls
+              Game management
+            </h2>
+            <Skeleton className="rounded-xl">
+              <div className="rounded-xl bg-default-50 p-4 sm:p-6">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="h-12 w-full rounded-lg bg-default-200 sm:max-w-[220px]" />
+                  <div className="h-12 w-full rounded-lg bg-default-200 sm:max-w-[220px]" />
+                  <div className="h-10 w-28 rounded-lg bg-default-200" />
+                </div>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <div className="h-10 w-28 rounded-lg bg-default-200" />
+                  <div className="h-10 w-28 rounded-lg bg-default-200" />
+                  <div className="h-10 w-36 rounded-lg bg-default-200" />
+                </div>
+              </div>
+            </Skeleton>
+          </section>
+
+          <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+            <section>
+              <h2 className="text-lg font-semibold mb-4 text-foreground">
+                Props
+              </h2>
+              <Skeleton className="rounded-xl">
+                <div className="rounded-xl bg-default-50 p-4 sm:p-6">
+                  <div className="h-7 w-44 rounded-lg bg-default-200" />
+                  <div className="mt-3 h-3 w-64 max-w-full rounded-lg bg-default-200" />
+                </div>
+              </Skeleton>
+            </section>
+            <section>
+              <h2 className="text-lg font-semibold mb-4 text-foreground">
+                Boxes
+              </h2>
+              <Skeleton className="rounded-xl">
+                <div className="rounded-xl bg-default-50 p-4 sm:p-6">
+                  <div className="h-7 w-44 rounded-lg bg-default-200" />
+                  <div className="mt-3 h-3 w-72 max-w-full rounded-lg bg-default-200" />
+                </div>
+              </Skeleton>
+            </section>
+          </div>
+
+          <section>
+            <h2 className="text-lg font-semibold mb-4 text-foreground">
+              Questions
+            </h2>
+            <Skeleton className="rounded-xl mb-4">
+              <div className="rounded-xl bg-default-50 p-4 sm:p-6">
+                <div className="flex flex-col gap-4 sm:flex-row">
+                  <div className="h-14 flex-1 rounded-lg bg-default-200" />
+                  <div className="h-14 flex-1 rounded-lg bg-default-200" />
+                  <div className="h-14 w-36 rounded-lg bg-default-200" />
+                </div>
+                <div className="mt-4 h-7 w-56 rounded-lg bg-default-200" />
+              </div>
+            </Skeleton>
+            <Skeleton className="rounded-xl">
+              <div className="h-64 rounded-xl bg-default-100" />
+            </Skeleton>
+          </section>
+        </div>
+      ) : isAdmin ? (
+        <div className="space-y-6 sm:space-y-8 max-w-5xl w-full">
+          <section>
+            <h2 className="text-lg font-semibold mb-4 text-foreground">
+              Game management
             </h2>
             <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6">
-            <div className="flex flex-wrap gap-3 sm:gap-4 items-center">
-              {gameStarted ? (
-                <Button onPress={() => changeStatus()}>Unstart Game</Button>
-              ) : (
-                <Button onPress={() => changeStatus()} color="primary">
-                  Start Game
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                {[
+                  ["Left team", rowTeam, setRowTeam],
+                  ["Top team", colTeam, setColTeam],
+                ].map(([label, value, setValue]) => (
+                  <Select
+                    key={label}
+                    size="sm"
+                    label={label}
+                    placeholder="Select a team"
+                    selectedKeys={value ? [value] : []}
+                    onSelectionChange={(keys) => {
+                      const next = Array.from(keys)[0];
+                      setValue(!next || next === "none" ? "" : String(next));
+                    }}
+                    startContent={value ? <TeamSwatch name={value} /> : null}
+                    className="w-full sm:max-w-[220px]"
+                  >
+                    {[
+                      { name: "none", city: "", label: "None" },
+                      ...(value && !findTeam(value) ? [{ name: value, city: "", label: value }] : []),
+                      ...NFL_TEAMS.map((team) => ({ ...team, label: `${team.city} ${team.name}` })),
+                    ].map((team) => (
+                      <SelectItem key={team.name} textValue={team.label}>
+                        <span className="flex items-center gap-2">
+                          <TeamSwatch name={team.name} />
+                          {team.label}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </Select>
+                ))}
+                <Button variant="flat" onPress={saveBoxTeams} isLoading={pending === "teams"} isDisabled={pending != null && pending !== "teams"}>
+                  Save teams
                 </Button>
-              )}
+              </div>
+              <p className="text-xs text-default-500 mt-3">
+                Left is that team’s score. Top is the other team’s score. Saving also fills prop questions whose choices are the two teams: left team first, top team second.
+              </p>
+              {teamNotice && <p className="text-xs text-default-500 mt-2">{teamNotice}</p>}
+              <div className="mt-6 pt-6 border-t border-default-200 flex flex-wrap gap-3 sm:gap-4 items-center">
+                {gameStarted ? (
+                  <Button onPress={() => changeStatus()} isLoading={pending === "status"} isDisabled={pending != null && pending !== "status"}>Unstart Game</Button>
+                ) : (
+                  <Button onPress={() => changeStatus()} color="secondary" isLoading={pending === "status"} isDisabled={pending != null && pending !== "status"}>
+                    Start Game
+                  </Button>
+                )}
 
-              {gameOver ? (
-                <Button onPress={() => changeEnd()}>Unfinish Game</Button>
-              ) : (
-                <Button onPress={() => changeEnd()} color="warning">
-                  End Game
+                {gameOver ? (
+                  <Button onPress={() => changeEnd()} isLoading={pending === "end"} isDisabled={pending != null && pending !== "end"}>Unfinish Game</Button>
+                ) : gameStarted ? (
+                  <Button onPress={() => changeEnd()} color="secondary" isLoading={pending === "end"} isDisabled={pending != null && pending !== "end"}>
+                    End Game
+                  </Button>
+                ) : (
+                  <></>
+                )}
+                <Button color="secondary"variant="bordered" onPress={() => setIsPaymentsOpen(true)}>
+                  Manage payments
                 </Button>
-              )}
-              <Button variant="flat" onPress={() => setIsPaymentsOpen(true)}>
-                Payments
-              </Button>
+              </div>
             </div>
+          </section>
 
-            <div className="mt-6 pt-6 border-t border-default-200">
+          <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+          <section>
+            <h2 className="text-lg font-semibold mb-4 text-foreground">
+              Props
+            </h2>
+            <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6">
+            <div className="flex items-center gap-3">
               <Switch
-                isSelected={boxesEnabled}
-                onValueChange={changeBoxesEnabled}
+                isSelected={propsEnabled}
+                onValueChange={changePropsEnabled}
+                isDisabled={pending != null}
               >
-                Boxes for this year
+                Props for this year
               </Switch>
+              {pending === "props" && <Spinner size="sm" />}
+            </div>
+            <p className="text-xs text-default-500 mt-2">
+              Shows props on the season page for this year.
+            </p>
+            {gameStarted && (
+            <div className="mt-6 pt-6 border-t border-default-200 flex flex-col items-start w-full min-w-0">
+              <h3 className="text-sm font-medium text-default-600 mb-3">
+                Final score (tiebreaker)
+              </h3>
+              <Input
+                size="sm"
+                type="number"
+                label="Final score"
+                labelPlacement="inside"
+                value={finalScoreDraft}
+                onValueChange={setFinalScoreDraft}
+                className="w-[120px]"
+              />
+              <div className="mt-4 flex gap-2">
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={saveFinalScore}
+                  isLoading={pending === "final"}
+                  isDisabled={pending != null && pending !== "final"}
+                >
+                  Save
+                </Button>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={clearFinalScore}
+                  isLoading={pending === "clearFinal"}
+                  isDisabled={pending != null && pending !== "clearFinal"}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+            )}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-semibold mb-4 text-foreground">
+              Boxes
+            </h2>
+            <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6">
+              <div className="flex items-center gap-3">
+                <Switch
+                  isSelected={boxesEnabled}
+                  onValueChange={changeBoxesEnabled}
+                  isDisabled={pending != null}
+                >
+                  Boxes for this year
+                </Switch>
+                {pending === "boxes" && <Spinner size="sm" />}
+              </div>
               <p className="text-xs text-default-500 mt-2">
-                Shows the Props / Boxes toggle on the season page for this year.
+                Shows the Boxes toggle on the season page for this year.
               </p>
               {boxesEnabled && (
-                <div className="mt-4 flex flex-col items-start gap-2">
-                  <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-                    {[
-                      ["Left team", rowTeam, setRowTeam],
-                      ["Top team", colTeam, setColTeam],
-                    ].map(([label, value, setValue]) => (
-                      <Select
-                        key={label}
-                        size="sm"
-                        label={label}
-                        placeholder="Select a team"
-                        selectedKeys={value ? [value] : []}
-                        onSelectionChange={(keys) => {
-                          const next = Array.from(keys)[0];
-                          setValue(!next || next === "none" ? "" : String(next));
-                        }}
-                        startContent={value ? <TeamSwatch name={value} /> : null}
-                        className="w-full sm:max-w-[220px]"
-                      >
-                        {[
-                          { name: "none", city: "", label: "None" },
-                          ...(value && !findTeam(value) ? [{ name: value, city: "", label: value }] : []),
-                          ...NFL_TEAMS.map((team) => ({ ...team, label: `${team.city} ${team.name}` })),
-                        ].map((team) => (
-                          <SelectItem key={team.name} textValue={team.label}>
-                            <span className="flex items-center gap-2">
-                              <TeamSwatch name={team.name} />
-                              {team.label}
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </Select>
-                    ))}
-                    <Button size="sm" variant="flat" onPress={saveBoxTeams}>
-                      Save teams
-                    </Button>
-                  </div>
-                  <p className="text-xs text-default-500">
-                    Left is that team’s score. Top is the other team’s score. Saving also fills prop questions whose choices are the two teams: left team first, top team second.
-                  </p>
-                  {teamNotice && <p className="text-xs text-default-500">{teamNotice}</p>}
-                  <div className="flex flex-wrap gap-2">
-                    {boxesStatus !== "open" ? (
-                      <Button
-                        size="sm"
-                        color="secondary"
-                        onPress={() => changeBoxesStatus("open")}
-                      >
-                        Open claims
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        color="warning"
-                        onPress={() => changeBoxesStatus("locked")}
-                      >
-                        Lock claims
-                      </Button>
-                    )}
-                    {boxesStatus === "locked" && (
-                      <Button
-                        size="sm"
-                        variant="flat"
-                        onPress={() => changeBoxesStatus("open")}
-                      >
-                        Reopen claims
-                      </Button>
-                    )}
-                    {boxesStatus === "locked" && (
-                      <Button size="sm" color="secondary" onPress={drawBoxNumbers}>
-                        {numbersDrawn ? "Redraw numbers" : "Draw numbers"}
-                      </Button>
-                    )}
-                    {numbersDrawn && (
-                      <Button size="sm" variant="flat" onPress={clearBoxNumbers}>
-                        Clear numbers
-                      </Button>
-                    )}
-                  </div>
-                  <p className="text-xs text-default-500">
-                    {boxesStatus === "open"
-                      ? "People can pick squares and submit an entry. Numbers stay hidden."
-                      : boxesStatus === "locked"
-                        ? numbersDrawn
-                          ? "Numbers are on the board."
-                          : "Claims are closed. Draw numbers when you are ready."
-                        : "Claims stay closed until you open them."}
-                  </p>
+                <div>
+                  {/* <p className="text-xs text-default-500">
+                    {boxesStatus === "locked"
+                      ? numbersDrawn
+                        ? "Numbers are on the board."
+                        : "Claims are closed. Draw numbers when you are ready."
+                      : "People can pick squares and submit an entry. Numbers stay hidden."}
+                  </p> */}
                   {numbersDrawn && (
-                    <div className="mt-4 flex flex-col gap-2">
-                      <p className="text-sm font-medium text-foreground">Quarter scores</p>
+                    <div className="mt-6 pt-6 border-t border-default-200 flex flex-col items-start gap-2 w-full min-w-0">
+                      <h3 className="text-sm font-medium text-default-600 mb-3">Quarter scores</h3>
                       {BOX_QUARTERS.map((quarter) => (
                         <div key={quarter.id} className="flex flex-wrap items-center gap-2">
                           <span className="w-10 text-xs text-default-500">{quarter.label}</span>
@@ -614,137 +772,23 @@ function Admin({ year }) {
                           />
                         </div>
                       ))}
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="flat" onPress={saveQuarterScores}>
-                          Save scores
+                      {scoreNotice && <p className="text-xs text-danger">{scoreNotice}</p>}
+                      <div className="mt-4 flex gap-2">
+                        <Button size="sm" variant="flat" onPress={saveQuarterScores} isLoading={pending === "scores"} isDisabled={pending != null && pending !== "scores"}>
+                          Save
                         </Button>
-                        <Button size="sm" variant="flat" onPress={clearQuarterScores}>
-                          Clear scores
+                        <Button size="sm" variant="flat" onPress={clearQuarterScores} isLoading={pending === "clearScores"} isDisabled={pending != null && pending !== "clearScores"}>
+                          Clear
                         </Button>
                       </div>
-                      {scoreNotice && <p className="text-xs text-danger">{scoreNotice}</p>}
-                      <p className="text-xs text-default-500">
-                        The last digit of each score picks the square. Clear both fields to remove a quarter.
-                      </p>
                     </div>
                   )}
                 </div>
               )}
             </div>
-
-            {currentYear === "2027" && (
-              <div className="mt-6 pt-6 border-t border-default-200">
-                <h3 className="text-sm font-medium text-default-600 mb-2">
-                  Correct choice (2027 only)
-                </h3>
-                <p className="text-xs text-default-500 mb-3">
-                  Only affects 2027 data. Use to quickly test scoring states.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    color="primary"
-                    onPress={populate2027CorrectChoices}
-                  >
-                    Populate correct (first choice per question)
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    color="default"
-                    onPress={clear2027CorrectChoices}
-                  >
-                    Reset correct (clear all)
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-6 pt-6 border-t border-default-200 flex flex-col items-start w-full min-w-0">
-              <h3 className="text-sm font-medium text-default-600 mb-3">
-                Final score (tiebreaker)
-              </h3>
-              {finalScore != null && finalScore !== "" && !isEditingFinalScore ? (
-                <div className="flex flex-row flex-wrap items-center gap-3 justify-start">
-                  <span className="text-2xl font-semibold text-foreground">
-                    {finalScore}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    onPress={startEditFinalScore}
-                  >
-                    Edit
-                  </Button>
-                </div>
-              ) : isEditingFinalScore ? (
-                <div className="flex flex-row flex-wrap items-center gap-2 justify-start">
-                  <Input
-                    type="number"
-                    placeholder="Final score"
-                    value={editFinalScoreValue}
-                    onValueChange={setEditFinalScoreValue}
-                    className="max-w-[120px] w-[120px]"
-                    autoFocus
-                  />
-                  <Button
-                    size="sm"
-                    color="primary"
-                    onPress={() => saveFinalScore(editFinalScoreValue)}
-                    isIconOnly
-                    aria-label="Save"
-                  >
-                    <IoCheckmark />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    onPress={cancelEditFinalScore}
-                    isIconOnly
-                    aria-label="Cancel"
-                  >
-                    <IoClose />
-                  </Button>
-                </div>
-              ) : (
-                <Form
-                  id="finalScoreForm"
-                  className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 justify-start w-full max-w-full sm:max-w-max"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const data = Object.fromEntries(
-                      new FormData(e.currentTarget)
-                    );
-                    if (data.final != null && data.final !== "") {
-                      saveFinalScore(data.final);
-                      document.getElementById("finalScoreForm").reset();
-                    }
-                  }}
-                >
-                  <Input
-                    label="Final score"
-                    labelPlacement="inside"
-                    name="final"
-                    type="number"
-                    placeholder="Final score"
-                    className="w-full sm:max-w-[120px] sm:w-[120px] shrink-0"
-                  />
-                  <Button type="submit" className="h-14">
-                    Add final score
-                  </Button>
-                  {/* <Button
-                fullWidth
-                type="submit"
-                variant="solid"
-                color="secondary"
-                className="h-14"
-              > */}
-                </Form>
-              )}
-            </div>
-            </div>
           </section>
+
+          </div>
 
           <PaymentsDrawer
             isOpen={isPaymentsOpen}
@@ -754,68 +798,66 @@ function Admin({ year }) {
 
           <section>
             <h2 className="text-lg font-semibold mb-4 text-foreground">
-              Add question
-            </h2>
-            <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6">
-          <Form
-            id="questionForm"
-            className="grid gap-4 questionDrawerForm"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const data = Object.fromEntries(new FormData(e.currentTarget));
-              const saved = await onSubmitQuestion(
-                data.prompt,
-                data.choices || "",
-                followTeams,
-                leftAbbr,
-                topAbbr
-              );
-              if (saved) document.getElementById("questionForm").reset();
-            }}
-          >
-            <div className="flex flex-col sm:flex-row w-full gap-4 items-stretch sm:items-end">
-              <Input
-                label="Prompt"
-                labelPlacement="inside"
-                name="prompt"
-                type="text"
-                className="flex-1 min-w-0"
-              />
-              <Input
-                label="Choices"
-                labelPlacement="inside"
-                name="choices"
-                type="text"
-                isDisabled={followTeams}
-                placeholder={followTeams ? teamChoicePreview || "Two teams" : undefined}
-                className="flex-1 min-w-0"
-              />
-              <Button
-                type="submit"
-                variant="solid"
-                color="secondary"
-                className="shrink-0 self-start sm:self-end"
-              >
-                Submit Question
-              </Button>
-            </div>
-            <Switch isSelected={followTeams} onValueChange={(selected) => {
-              setFollowTeams(selected);
-              setQuestionNotice("");
-            }}>
-              Choices follow the two teams
-            </Switch>
-            {questionNotice && (
-              <p className="text-sm text-danger">{questionNotice}</p>
-            )}
-          </Form>
-            </div>
-          </section>
-
-          <section className="mt-6 sm:mt-8">
-            <h2 className="text-lg font-semibold mb-4 text-foreground">
               Questions
             </h2>
+            {!gameStarted && (
+            <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6 mb-4">
+              <Form
+                id="questionForm"
+                className="grid gap-4 questionDrawerForm"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const data = Object.fromEntries(new FormData(e.currentTarget));
+                  const saved = await onSubmitQuestion(
+                    data.prompt,
+                    data.choices || "",
+                    followTeams,
+                    leftAbbr,
+                    topAbbr
+                  );
+                  if (saved) document.getElementById("questionForm").reset();
+                }}
+              >
+                <div className="flex flex-col sm:flex-row w-full gap-4 items-stretch sm:items-end">
+                  <Input
+                    label="Prompt"
+                    labelPlacement="inside"
+                    name="prompt"
+                    type="text"
+                    className="flex-1 min-w-0"
+                  />
+                  <Input
+                    label="Choices"
+                    labelPlacement="inside"
+                    name="choices"
+                    type="text"
+                    isDisabled={followTeams}
+                    placeholder={followTeams ? teamChoicePreview || "Two teams" : undefined}
+                    className="flex-1 min-w-0"
+                  />
+                  <Button
+                    type="submit"
+                    variant="solid"
+                    color="secondary"
+                    className="h-14 shrink-0 self-start sm:self-end"
+                    isLoading={pending === "question"}
+                    isDisabled={pending != null && pending !== "question"}
+                  >
+                    Add Question
+                  </Button>
+                </div>
+                <Switch isSelected={followTeams} onValueChange={(selected) => {
+                  setFollowTeams(selected);
+                  setQuestionNotice("");
+                }}>
+                  Choices follow the two teams
+                </Switch>
+                {questionNotice && (
+                  <p className="text-sm text-danger">{questionNotice}</p>
+                )}
+              </Form>
+            </div>
+            )}
             <div className="w-full overflow-x-auto rounded-xl overflow-hidden bg-default-100 dark:bg-default-100/20 admin-questions-table">
               <div className="min-w-[640px]">
               <Table aria-label="Questions table">
@@ -929,6 +971,44 @@ function Admin({ year }) {
               </div>
             </div>
           </section>
+
+          {currentYear === "2027" && (
+            <section>
+              <h2 className="text-lg font-semibold mb-4 text-foreground">
+                Testing
+              </h2>
+              <div className="rounded-xl overflow-hidden bg-default-50 p-4 sm:p-6">
+                <h3 className="text-sm font-medium text-default-600 mb-2">
+                  Correct choice (2027 only)
+                </h3>
+                <p className="text-xs text-default-500 mb-3">
+                  Only affects 2027 data. Use to quickly test scoring states.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    color="primary"
+                    onPress={populate2027CorrectChoices}
+                    isLoading={pending === "populate"}
+                    isDisabled={pending != null && pending !== "populate"}
+                  >
+                    Populate correct (first choice per question)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    color="default"
+                    onPress={clear2027CorrectChoices}
+                    isLoading={pending === "clearCorrect"}
+                    isDisabled={pending != null && pending !== "clearCorrect"}
+                  >
+                    Reset correct (clear all)
+                  </Button>
+                </div>
+              </div>
+            </section>
+          )}
 
           <QuestionDrawer
             isOpen={isDrawerOpen}

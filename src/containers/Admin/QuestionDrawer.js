@@ -22,6 +22,8 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
   const [choicesText, setChoicesText] = useState("");
   const [correctChoice, setCorrectChoice] = useState("");
   const [teamChoices, setTeamChoices] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const questionDoc = questionObject
     ? doc(db, "games", year, "propQuestions", questionObject.id)
@@ -42,7 +44,8 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!questionDoc) return;
+    if (!questionDoc || saving || deleting) return;
+    setSaving(true);
     try {
       await updateDoc(questionDoc, {
         prompt: prompt.trim(),
@@ -53,20 +56,26 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
       isClosed();
     } catch (err) {
       console.error(err);
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleCancel = () => {
+    if (saving || deleting) return;
     isClosed();
   };
 
   const handleDelete = async () => {
-    if (!questionDoc || !window.confirm("Delete this question? This cannot be undone.")) return;
+    if (!questionDoc || saving || deleting || !window.confirm("Delete this question? This cannot be undone.")) return;
+    setDeleting(true);
     try {
       await deleteDoc(questionDoc);
       isClosed();
     } catch (err) {
       console.error(err);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -118,7 +127,11 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
                       : "Separate choices with commas."
                   }
                 />
-                <Switch isSelected={teamChoices} onValueChange={setTeamChoices}>
+                <Switch
+                  isSelected={teamChoices}
+                  onValueChange={setTeamChoices}
+                  isDisabled={saving || deleting}
+                >
                   Choices follow the two teams
                 </Switch>
                 <Input
@@ -136,21 +149,24 @@ function QuestionDrawer({ isOpen, isClosed, year, questionObject }) {
                 <button
                   type="button"
                   onClick={handleDelete}
-                  className="text-sm text-danger hover:underline focus:outline-none focus:underline"
+                  disabled={saving || deleting}
+                  className="text-sm text-danger hover:underline focus:outline-none focus:underline disabled:opacity-50"
                 >
-                  Delete question
+                  {deleting ? "Deleting…" : "Delete question"}
                 </button>
               </div>
             </DrawerBody>
 
             <DrawerFooter className="flex gap-2 justify-end">
-              <Button variant="flat" onPress={handleCancel}>
+              <Button variant="flat" onPress={handleCancel} isDisabled={saving || deleting}>
                 Cancel
               </Button>
               <Button
                 color="primary"
                 type="submit"
                 form="edit-question-form"
+                isLoading={saving}
+                isDisabled={deleting}
               >
                 Save
               </Button>

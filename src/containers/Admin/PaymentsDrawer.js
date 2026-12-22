@@ -44,6 +44,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
   const [squarePrice, setSquarePrice] = useState(10);
   const [draft, setDraft] = useState({});
   const [saving, setSaving] = useState(false);
+  const [removingUid, setRemovingUid] = useState(null);
 
   useEffect(() => {
     if (!year) return undefined;
@@ -160,6 +161,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
   };
 
   const save = async () => {
+    if (saving) return;
     setSaving(true);
     try {
       const batch = writeBatch(db);
@@ -206,6 +208,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
     if (!window.confirm(`Remove ${person.name}'s ${person.squares.length} squares? They'll open up on the board.`)) {
       return;
     }
+    setRemovingUid(person.uid);
     try {
       const batch = writeBatch(db);
       person.squares.forEach((square) => {
@@ -221,6 +224,8 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
     } catch (err) {
       console.error(err);
       alert("Couldn't remove that entry.");
+    } finally {
+      setRemovingUid(null);
     }
   };
 
@@ -253,6 +258,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
                             {person.propEntries.length > 0 && (
                               <Checkbox
                                 isSelected={status.propsPaid}
+                                isDisabled={saving || removingUid != null}
                                 onValueChange={(value) => setPaid(person, "propsPaid", value)}
                               >
                                 Props {money(person.propEntries.length * PROP_PRICE)}
@@ -261,6 +267,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
                             {person.submitted > 0 && (
                               <Checkbox
                                 isSelected={status.boxesPaid}
+                                isDisabled={saving || removingUid != null}
                                 onValueChange={(value) => setPaid(person, "boxesPaid", value)}
                               >
                                 Boxes {money(person.submitted * squarePrice)}
@@ -276,10 +283,11 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
                         {person.squares.length > 0 && (
                           <button
                             type="button"
-                            className="shrink-0 text-xs text-default-400 hover:text-danger"
+                            className="shrink-0 text-xs text-default-400 hover:text-danger disabled:opacity-50"
+                            disabled={saving || removingUid != null}
                             onClick={() => removeSquares(person)}
                           >
-                            Remove
+                            {removingUid === person.uid ? "Removing…" : "Remove"}
                           </button>
                         )}
                       </li>
@@ -292,7 +300,7 @@ function PaymentsDrawer({ isOpen, onClose, year }) {
               <Button variant="flat" onPress={onClose} isDisabled={saving}>
                 Cancel
               </Button>
-              <Button color="primary" onPress={save} isDisabled={!dirty || saving}>
+              <Button color="primary" onPress={save} isLoading={saving} isDisabled={!dirty || saving}>
                 Save
               </Button>
             </DrawerFooter>

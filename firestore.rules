@@ -81,7 +81,7 @@ service cloud.firestore {
 
       function boxesAreOpen() {
         return get(/databases/$(database)/documents/games/$(year)).data.boxesEnabled == true
-          && get(/databases/$(database)/documents/games/$(year)).data.boxesStatus == "open";
+          && get(/databases/$(database)/documents/games/$(year)).data.boxesStatus != "locked";
       }
 
       // One doc per claimed square. Id is "{row}-{col}", both 0-9.

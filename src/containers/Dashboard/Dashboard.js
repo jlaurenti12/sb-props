@@ -48,6 +48,7 @@ function Dashboard({year}) {
   const [gameStarted, setGameStarted] = useState();
   const [gameOver, setGameOver] = useState();
   const [finalScore, setFinalScore] = useState();
+  const [propsEnabled, setPropsEnabled] = useState(true);
   const [boxesEnabled, setBoxesEnabled] = useState(false);
   const [statusYear, setStatusYear] = useState(null);
   const [seasonTab, setSeasonTab] = useState("props");
@@ -178,6 +179,7 @@ function Dashboard({year}) {
       setGameStarted(data.gameStatus);
       setGameOver(data.gameOver);
       setFinalScore(data.finalScore);
+      setPropsEnabled(data.propsEnabled !== false);
       setBoxesEnabled(data.boxesEnabled === true);
       setStatusYear(year);
     });
@@ -190,8 +192,10 @@ function Dashboard({year}) {
     return () => clearTimeout(t);
   }, [toast.show]);
 
-  const showBoxes = statusYear === year && boxesEnabled;
-  const activeTab = showBoxes && seasonTab === "boxes" ? "boxes" : "props";
+  const statusReady = statusYear === year;
+  const showProps = statusReady && propsEnabled;
+  const showBoxes = statusReady && boxesEnabled;
+  const activeTab = showBoxes && (!showProps || seasonTab === "boxes") ? "boxes" : "props";
 
   return (
 
@@ -218,7 +222,7 @@ function Dashboard({year}) {
             <SelectItem key={year.key}>{year.label}</SelectItem>
           ))}
       </Select> */}
-      {showBoxes && (
+      {showProps && showBoxes && (
         <div className="pb-4">
           <Tabs
             aria-label="Season game"
@@ -232,9 +236,9 @@ function Dashboard({year}) {
           </Tabs>
         </div>
       )}
-      {activeTab === "boxes" ? (
+      {activeTab === "boxes" && showBoxes ? (
         <BoxesPanel year={year} />
-      ) : (
+      ) : showProps ? (
       <div className="tableContent flex flex-col gap-4">
         <h2 className="text-lg font-semibold text-foreground">Your entries</h2>
         <Skeleton className="rounded-lg" isLoaded={isLoaded}>
@@ -322,7 +326,7 @@ function Dashboard({year}) {
           onPropsData={onPropsData}
         />
       </div>
-      )}
+      ) : null}
     </div>
 
   );

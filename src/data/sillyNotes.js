@@ -21,12 +21,15 @@ export const sillyNote = () => NOTES[Math.floor(Math.random() * NOTES.length)];
 export const venmoPayUrl = ({ handle, amount, note }) => {
   const username = String(handle || "").replace(/^@/, "");
   const dollars = Number(amount);
-  const params = new URLSearchParams({
+  const params = {
     txn: "pay",
     audience: "private",
     recipients: username,
     amount: Number.isInteger(dollars) ? String(dollars) : dollars.toFixed(2),
     note: note || "",
-  });
-  return `https://venmo.com/?${params.toString()}`;
+  };
+  const query = Object.entries(params)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join("&");
+  return `https://venmo.com/?${query}`;
 };
