@@ -37,6 +37,7 @@ import PaymentsDrawer from "./PaymentsDrawer.js";
 import { IoPencil, IoReorderThree } from "react-icons/io5";
 import { NFL_TEAMS, TeamSwatch, canonicalTeamName, findTeam, teamAbbreviation, teamChoiceUpdate } from "../../data/nflTeams";
 import { BOX_QUARTERS } from "../../data/boxQuarters";
+import { findEspnGame } from "../../data/espnScores";
 
 function useMatchMedia(query) {
   const [matches, setMatches] = useState(
@@ -191,6 +192,7 @@ function Admin({ year }) {
     final: ["", ""],
   });
   const [scoreNotice, setScoreNotice] = useState("");
+  const [pullNotice, setPullNotice] = useState("");
   const [finalScore, setFinalScore] = useState(null);
   const [finalScoreDraft, setFinalScoreDraft] = useState("");
   const statusDoc = doc(db, "games", currentYear);
@@ -391,6 +393,88 @@ function Admin({ year }) {
       await updateDoc(statusDoc, { finalScore: value });
       setFinalScore(value);
       setFinalScoreDraft(value);
+    });
+  };
+
+  const quarterFilled = (id) => {
+    const [rowValue, colValue] = quarterScores[id] || ["", ""];
+    return String(rowValue).trim() !== "" || String(colValue).trim() !== "";
+  };
+
+  const pullScores = async () => {
+    setPullNotice("");
+    setScoreNotice("");
+    await runPending("pull", async () => {
+      try {
+        const game = await findEspnGame(rowTeam, colTeam, currentYear);
+        if (!game) {
+          setPullNotice("Couldn't read that game.");
+          return;
+        }
+
+        const nextScores = { ...quarterScores };
+        const savedQuarters = {};
+        BOX_QUARTERS.forEach((quarter) => {
+          const [rowValue, colValue] = quarterScores[quarter.id];
+          if (quarterFilled(quarter.id) && /^\d+$/.test(String(rowValue).trim()) && /^\d+$/.test(String(colValue).trim())) {
+            savedQuarters[quarter.id] = {
+              row: Number(String(rowValue).trim()),
+              col: Number(String(colValue).trim()),
+            };
+          }
+        });
+
+        const filled = [];
+        const waiting = [];
+        BOX_QUARTERS.forEach((quarter) => {
+          const pulled = game.quarters[quarter.id];
+          if (quarterFilled(quarter.id)) return;
+          if (!pulled) {
+            waiting.push(quarter.label);
+            return;
+          }
+          savedQuarters[quarter.id] = pulled;
+          nextScores[quarter.id] = [String(pulled.row), String(pulled.col)];
+          filled.push(`${quarter.label} ${pulled.row}–${pulled.col}`);
+        });
+
+        const writes = {};
+        if (boxesEnabled && filled.length > 0) {
+          writes.boxQuarterScores = savedQuarters;
+        }
+
+        let filledFinal = false;
+        const finalEmpty = (finalScore == null || finalScore === "") && finalScoreDraft.trim() === "";
+        if (game.finalScore != null && finalEmpty) {
+          writes.finalScore = game.finalScore;
+          filledFinal = true;
+        }
+
+        if (Object.keys(writes).length > 0) await updateDoc(statusDoc, writes);
+        if (boxesEnabled) setQuarterScores(nextScores);
+        if (filledFinal) {
+          setFinalScore(game.finalScore);
+          setFinalScoreDraft(String(game.finalScore));
+        }
+
+        const parts = [];
+        if (filled.length > 0) parts.push(`${filled.join(". ")} saved.`);
+        if (filledFinal) parts.push(`Final score ${game.finalScore} saved.`);
+        if (waiting.length > 0 && !game.progress.final) {
+          parts.push(`${waiting.join(", ")} ${waiting.length === 1 ? "is" : "are"} still in progress.`);
+        }
+        if (parts.length === 0) {
+          parts.push(
+            game.progress.final
+              ? "Those scores are already filled in."
+              : "No finished quarter is ready to save yet."
+          );
+        }
+        setPullNotice(parts.join(" "));
+      } catch (err) {
+        console.error(err);
+        setPullNotice(err.message || "Couldn't pull scores.");
+      }
     });
   };
 
@@ -698,7 +782,17 @@ function Admin({ year }) {
                 >
                   Clear
                 </Button>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={pullScores}
+                  isLoading={pending === "pull"}
+                  isDisabled={pending != null && pending !== "pull"}
+                >
+                  Pull scores
+                </Button>
               </div>
+              {pullNotice && <p className="text-xs text-default-500 mt-2">{pullNotice}</p>}
             </div>
             )}
             </div>
@@ -770,7 +864,11 @@ function Admin({ year }) {
                         <Button size="sm" variant="flat" onPress={clearQuarterScores} isLoading={pending === "clearScores"} isDisabled={pending != null && pending !== "clearScores"}>
                           Clear
                         </Button>
+                        <Button size="sm" variant="flat" onPress={pullScores} isLoading={pending === "pull"} isDisabled={pending != null && pending !== "pull"}>
+                          Pull scores
+                        </Button>
                       </div>
+                      {pullNotice && <p className="text-xs text-default-500">{pullNotice}</p>}
                     </div>
                   )}
                 </div>
