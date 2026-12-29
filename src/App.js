@@ -24,7 +24,7 @@ function App() {
       setA(year);
       return year;
     } else {
-      let currentYear = "2027"
+      let currentYear = "2027-test"
       setA(currentYear);
       return currentYear;
     }
